@@ -9,7 +9,7 @@
 ![Foldable Ready](https://img.shields.io/badge/foldable-Mate%20X5%20Dual--Page-1e3a5f)
 
 <p align="center">
-  <img src="docs/previews/overview.png" alt="伴读 v1.3 总览：苹果风三态抽拉书房、自由选字复制与双层夹笺、夜航深色阅读" width="100%" />
+  <img src="docs/previews/overview-v13.png" alt="伴读 v1.3 总览：苹果风三态抽拉书房、自由选字复制与双层夹笺、夜航深色阅读" width="100%" />
 </p>
 
 *(展示截图使用个人自制《论道德的谱系》伴读包演示实际排版效果；本开源仓库默认内置 **100% 公版典籍——老子《道德经》（王弼通行本全 81 章精读版）**，开箱即可体验全部功能，不分发受版权保护的现代译本正文。)*
@@ -79,7 +79,7 @@
       <sub><b>松青主题 · 自由选字复制/书摘分流 + 原位双层夹笺</b></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/previews/reader-night.png" alt="夜航深色模式：护眼暗夜阅读与双层夹笺" width="100%" /><br/>
+      <img src="docs/previews/reader-night-v13.png" alt="夜航深色模式：护眼暗夜阅读与双层夹笺" width="100%" /><br/>
       <sub><b>夜航主题 · 全屏深色护眼阅读与系统状态栏同步</b></sub>
     </td>
   </tr>
