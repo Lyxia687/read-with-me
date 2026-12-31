@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CloudRain,
   Wind,
@@ -63,6 +63,7 @@ export const SoundscapeSheet: React.FC<SoundscapeSheetProps> = ({
   engine = soundscapeEngine,
 }) => {
   const [state, setState] = useState<SoundscapeState>(() => engine.getState());
+  const tapOriginRef = useRef<{ id: SoundTrackId; y: number; wasOff: boolean } | null>(null);
 
   useEffect(() => {
     setState(engine.getState());
@@ -181,6 +182,7 @@ export const SoundscapeSheet: React.FC<SoundscapeSheetProps> = ({
                     } catch {
                       // jsdom / fallback
                     }
+                    tapOriginRef.current = { id: track.id, y: e.clientY, wasOff: level === 0 };
                     if (level === 0) {
                       engine.setTrackLevel(track.id, 0.55);
                     } else {
@@ -190,8 +192,14 @@ export const SoundscapeSheet: React.FC<SoundscapeSheetProps> = ({
                   onPointerMove={(e) => {
                     if (e.buttons === 0 && e.pointerType === 'mouse') return;
                     if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) return;
+                    const origin = tapOriginRef.current;
+                    if (origin && origin.id === track.id && origin.wasOff && Math.abs(e.clientY - origin.y) <= 6) {
+                      return;
+                    }
                     updateTrackFromPointer(track.id, e.currentTarget, e.clientY);
                   }}
+                  onPointerUp={() => { tapOriginRef.current = null; }}
+                  onPointerCancel={() => { tapOriginRef.current = null; }}
                   onKeyDown={(e) => {
                     if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
                       e.preventDefault();
@@ -238,6 +246,7 @@ export const SoundscapeSheet: React.FC<SoundscapeSheetProps> = ({
                 key={opt.minutes}
                 type="button"
                 data-timer-min={opt.minutes}
+                disabled={opt.minutes !== 0 && !state.masterActive}
                 className={`rwm-timer-pill ${
                   state.sleepTimerMinutes === opt.minutes ? 'is-active' : ''
                 }`}

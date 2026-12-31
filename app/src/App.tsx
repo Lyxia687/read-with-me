@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnchorDetail,
+  BookReadingStats,
   DogEarBookmark,
   QuoteCardRequest,
   ReaderSettings,
@@ -8,21 +9,29 @@ import type {
   RwmChapter,
   RwmGuidebook,
   StoredBookSummary,
+  UserNote,
 } from './types/rwm';
 import {
   DEFAULT_READER_SETTINGS,
   deleteBook,
+  deleteUserNote,
   getAssetUrl,
   getChapter,
   getGuidebook,
   getProgress,
+  getReadingStats,
   getSettings,
   importRwmIntoDb,
   listBooks,
+  listChaptersForBook,
   listDogEars,
+  listUserNotes,
+  recordReadingSeconds,
   saveProgress,
   saveSettings,
+  saveUserNote,
   toggleDogEar,
+  type SaveUserNoteInput,
   type ToggleDogEarInput,
 } from './lib/db';
 import { MAX_IMPORT_BYTES, parseRwmArchive } from './lib/rwmArchive';
@@ -36,7 +45,8 @@ import {
 } from './components/BookshelfView';
 import { ReaderView } from './components/ReaderView';
 import { GuidebookDrawer } from './components/GuidebookDrawer';
-import { TocBookmarkDrawer } from './components/TocBookmarkDrawer';
+import { TocBookmarkDrawer, type TocDrawerTab } from './components/TocBookmarkDrawer';
+import { SearchDrawer } from './components/SearchDrawer';
 import { QuoteCardModal } from './components/QuoteCardModal';
 import { SoundscapeSheet } from './components/SoundscapeSheet';
 import {
@@ -46,12 +56,18 @@ import {
 import { soundscapeEngine } from './lib/soundscape';
 import { getSpinePalette } from './lib/spineGeometry';
 import { clearDossierCache } from './lib/bookDossierStats';
+import { shareOrCopyNotesMarkdown } from './lib/notesExport';
+import type { BookSearchHit } from './lib/bookSearch';
 import type { SpineOpenMeta } from './components/BookSpineShelf';
 import './styles/book-themes.css';
 import './styles/app-shell.css';
 
 const PRELOAD_FLAG_KEY = 'rwm_preload_initialized';
-const PRELOAD_BOOK_URL = './preloaded/tao-te-ching.rwm';
+const PRELOAD_BOOK_SPECS = [
+  { url: './preloaded/renjian-cihua.rwm', optional: true },
+  { url: './preloaded/xiaoyaoyou.rwm', optional: true },
+  { url: './preloaded/tao-te-ching.rwm', optional: false },
+] as const;
 
 export interface AppProps {
   /**
@@ -85,13 +101,38 @@ function writePreloadFlag(): void {
   }
 }
 
-async function fetchPreloadedRwmBytes(): Promise<Uint8Array> {
-  const response = await fetch(PRELOAD_BOOK_URL);
-  if (!response.ok) {
-    throw new Error(`无法加载预置藏书（HTTP ${response.status}）。`);
+async function fetchPreloadedRwmPackages(): Promise<ReturnType<typeof parseRwmArchive>[]> {
+  const results = await Promise.all(
+    PRELOAD_BOOK_SPECS.map(async (spec) => {
+      try {
+        const response = await fetch(spec.url);
+        if (!response.ok) {
+          if (spec.optional) return null;
+          throw new Error(`无法加载预置藏书（HTTP ${response.status}）。`);
+        }
+        const buffer = await response.arrayBuffer();
+        return parseRwmArchive(new Uint8Array(buffer));
+      } catch (err) {
+        if (spec.optional) return null;
+        throw err instanceof Error
+          ? err
+          : new Error('无法加载预置藏书，请检查应用资源完整性。');
+      }
+    }),
+  );
+
+  // Deduplicate by bookId while preserving last occurrence so primary stays newest/hero
+  const deduped = new Map<string, ReturnType<typeof parseRwmArchive>>();
+  for (const pkg of results) {
+    if (!pkg) continue;
+    deduped.delete(pkg.manifest.bookId);
+    deduped.set(pkg.manifest.bookId, pkg);
   }
-  const buffer = await response.arrayBuffer();
-  return new Uint8Array(buffer);
+  const packages = Array.from(deduped.values());
+  if (packages.length === 0) {
+    throw new Error('无法加载预置藏书，请检查应用资源完整性。');
+  }
+  return packages;
 }
 
 export const App: React.FC<AppProps> = ({
@@ -102,6 +143,7 @@ export const App: React.FC<AppProps> = ({
   const [books, setBooks] = useState<StoredBookSummary[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ReadingProgress>>({});
   const [bookmarkCountMap, setBookmarkCountMap] = useState<Record<string, number>>({});
+  const [readingStatsMap, setReadingStatsMap] = useState<Record<string, BookReadingStats>>({});
   const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [notice, setNotice] = useState<BookshelfNotice | null>(null);
@@ -111,6 +153,7 @@ export const App: React.FC<AppProps> = ({
   const [activeChapter, setActiveChapter] = useState<RwmChapter | null>(null);
   const [activeGuidebook, setActiveGuidebook] = useState<RwmGuidebook | null>(null);
   const [activeBookmarks, setActiveBookmarks] = useState<DogEarBookmark[]>([]);
+  const [activeUserNotes, setActiveUserNotes] = useState<UserNote[]>([]);
   const [readerTarget, setReaderTarget] = useState<AnchorDetail & {
     anchorBlockId: string | null;
     navigationId?: number;
@@ -124,15 +167,63 @@ export const App: React.FC<AppProps> = ({
     return () => setReadingFullscreen(false);
   }, [isReading]);
 
-  // Drawers, Soundscape & ASMR Transition
-  const [tocTab, setTocTab] = useState<'toc' | 'bookmarks'>('toc');
+  // Drawers, Search, Soundscape & ASMR Transition
+  const [tocTab, setTocTab] = useState<TocDrawerTab>('toc');
   const [tocOpen, setTocOpen] = useState(false);
   const [guidebookOpen, setGuidebookOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<QuoteCardRequest | null>(null);
   const [soundscapeOpen, setSoundscapeOpen] = useState(false);
   const [soundActive, setSoundActive] = useState(() => soundscapeEngine.getState().masterActive);
   const [transitionReq, setTransitionReq] = useState<BookOpenTransitionRequest | null>(null);
-  const pendingBackRef = useRef(false);
+
+  // Quiet background reading-time accumulator (flushes every 30s and on leave/hide)
+  useEffect(() => {
+    if (!isReading || !activeBook) return;
+    const bookId = activeBook.bookId;
+    let lastTick = Date.now();
+    let pendingSec = 0;
+    let wasVisible = document.visibilityState === 'visible';
+
+    const flush = (forceCapture = false) => {
+      if (forceCapture || document.visibilityState === 'visible') {
+        const now = Date.now();
+        const elapsed = Math.floor((now - lastTick) / 1000);
+        if (elapsed > 0 && elapsed < 300) {
+          pendingSec += elapsed;
+        }
+        lastTick = now;
+      }
+      if (pendingSec >= 5) {
+        const toRecord = pendingSec;
+        pendingSec = 0;
+        void recordReadingSeconds(bookId, toRecord)
+          .then((stats) => {
+            setReadingStatsMap((prev) => ({ ...prev, [bookId]: stats }));
+          })
+          .catch(() => {});
+      }
+    };
+
+    const interval = window.setInterval(() => flush(false), 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (wasVisible) {
+          flush(true);
+        }
+        wasVisible = false;
+      } else {
+        wasVisible = true;
+        lastTick = Date.now();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flush(wasVisible);
+    };
+  }, [isReading, activeBook]);
 
   useEffect(() => {
     setSoundActive(soundscapeEngine.getState().masterActive);
@@ -160,15 +251,20 @@ export const App: React.FC<AppProps> = ({
     const storedBooks = await listBooks();
     const nextProgress: Record<string, ReadingProgress> = {};
     const nextCounts: Record<string, number> = {};
+    const nextStats: Record<string, BookReadingStats> = {};
 
     await Promise.all(
       storedBooks.map(async (b) => {
-        const [prog, bms] = await Promise.all([
+        const [prog, bms, stats] = await Promise.all([
           getProgress(b.bookId),
           listDogEars(b.bookId),
+          getReadingStats(b.bookId),
         ]);
         if (prog) {
           nextProgress[b.bookId] = prog;
+        }
+        if (stats) {
+          nextStats[b.bookId] = stats;
         }
         nextCounts[b.bookId] = bms.length;
       }),
@@ -177,6 +273,7 @@ export const App: React.FC<AppProps> = ({
     setBooks(storedBooks);
     setProgressMap(nextProgress);
     setBookmarkCountMap(nextCounts);
+    setReadingStatsMap(nextStats);
     return storedBooks;
   }, []);
 
@@ -213,7 +310,6 @@ export const App: React.FC<AppProps> = ({
     if (allowAsmr) {
       const pal = getSpinePalette(book.bookId);
       const stats = computeBookReadingStats(book, progressMap[book.bookId]);
-      pendingBackRef.current = false;
       setTransitionReq({
         mode: resolvedTrigger === 'spine' ? 'open-spine' : 'open-cover',
         book,
@@ -227,18 +323,21 @@ export const App: React.FC<AppProps> = ({
     let chapter: RwmChapter | null = null;
     let savedProgress: ReadingProgress | null = null;
     let savedBookmarks: DogEarBookmark[] = [];
+    let savedUserNotes: UserNote[] = [];
     let savedGuidebook: RwmGuidebook | null = null;
 
     try {
-      const [prog, bms, guide] = await Promise.all([
+      const [prog, bms, notes, guide] = await Promise.all([
         getProgress(book.bookId),
         listDogEars(book.bookId),
+        listUserNotes(book.bookId),
         book.hasGuidebook ? getGuidebook(book.bookId) : Promise.resolve(null),
         // Measure text once with the bundled typeface, including on a cold start.
         document.fonts?.load('17px "Rwm Serif"').catch(() => undefined),
       ]);
       savedProgress = prog;
       savedBookmarks = bms;
+      savedUserNotes = notes;
       savedGuidebook = guide;
 
       const targetChapterId =
@@ -287,6 +386,8 @@ export const App: React.FC<AppProps> = ({
     setActiveChapter(chapter);
     setActiveGuidebook(savedGuidebook);
     setActiveBookmarks(savedBookmarks);
+    setActiveUserNotes(savedUserNotes);
+    setSearchOpen(false);
     setReaderTarget({
       navigationId: seq,
       anchorBlockId: initialAnchor,
@@ -391,10 +492,13 @@ export const App: React.FC<AppProps> = ({
 
         if (initialBooks.length === 0 && !readPreloadFlag()) {
           try {
-            const bytes = await fetchPreloadedRwmBytes();
+            const packages = await fetchPreloadedRwmPackages();
             if (cancelled) return;
-            const pkg = parseRwmArchive(bytes);
-            await importRwmIntoDb(pkg);
+            const baseTs = Date.now();
+            for (let i = 0; i < packages.length; i += 1) {
+              if (cancelled) return;
+              await importRwmIntoDb(packages[i], { importedAt: baseTs + i });
+            }
             writePreloadFlag();
             if (!cancelled) {
               await refreshLibraryState();
@@ -458,16 +562,25 @@ export const App: React.FC<AppProps> = ({
     setIsImporting(true);
     setNotice(null);
     try {
-      const bytes = await fetchPreloadedRwmBytes();
-      const summary = await importRwmBytes(bytes);
-      if (summary) {
+      const packages = await fetchPreloadedRwmPackages();
+      const baseTs = Date.now();
+      const restored: StoredBookSummary[] = [];
+      for (let i = 0; i < packages.length; i += 1) {
+        restored.push(await importRwmIntoDb(packages[i], { importedAt: baseTs + i }));
+      }
+      await refreshLibraryState();
+      const primary = restored[restored.length - 1];
+      if (primary) {
         writePreloadFlag();
         setNotice({
           type: 'info',
-          message: `已恢复预置藏书《${summary.manifest.title}》`,
+          message:
+            restored.length > 1
+              ? `已恢复 ${restored.length} 本预置藏书（含《${primary.manifest.title}》等）`
+              : `已恢复预置藏书《${primary.manifest.title}》`,
           actionLabel: '开始阅读',
           onAction: () => {
-            void openBook(summary).catch(reportStorageError);
+            void openBook(primary).catch(reportStorageError);
           },
         });
       }
@@ -482,7 +595,7 @@ export const App: React.FC<AppProps> = ({
     } finally {
       setIsImporting(false);
     }
-  }, [importRwmBytes, openBook, reportStorageError]);
+  }, [openBook, refreshLibraryState, reportStorageError]);
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
@@ -544,15 +657,102 @@ export const App: React.FC<AppProps> = ({
     [activeBook],
   );
 
+  const handleSaveUserNote = useCallback(
+    async (payload: Omit<SaveUserNoteInput, 'bookId'>): Promise<boolean> => {
+      if (!activeBook) return false;
+      try {
+        await saveUserNote({ ...payload, bookId: activeBook.bookId });
+        const updated = await listUserNotes(activeBook.bookId);
+        if (activeBookRef.current?.bookId === activeBook.bookId) {
+          setActiveUserNotes(updated);
+        }
+        return true;
+      } catch {
+        reportStorageError();
+        return false;
+      }
+    },
+    [activeBook, reportStorageError],
+  );
+
+  const handleDeleteUserNote = useCallback(
+    async (noteId: string): Promise<boolean> => {
+      if (!activeBook) return false;
+      try {
+        await deleteUserNote(noteId);
+        const updated = await listUserNotes(activeBook.bookId);
+        if (activeBookRef.current?.bookId === activeBook.bookId) {
+          setActiveUserNotes(updated);
+        }
+        return true;
+      } catch {
+        reportStorageError();
+        return false;
+      }
+    },
+    [activeBook, reportStorageError],
+  );
+
+  const handleExportActiveNotes = useCallback(() => {
+    if (!activeBook) return;
+    void shareOrCopyNotesMarkdown(activeBook, activeUserNotes).then((outcome) => {
+      setNotice({
+        type: outcome === 'failed' ? 'error' : 'info',
+        message:
+          outcome === 'copied'
+            ? '已复制整本 Markdown 读书笔记到剪贴板'
+            : outcome === 'shared'
+              ? '已打开系统分享，可保存或发送 Markdown 笔记'
+              : outcome === 'downloaded'
+                ? '已导出 Markdown 读书笔记文件'
+                : '导出笔记失败，请重试',
+      });
+    });
+  }, [activeBook, activeUserNotes]);
+
+  const handleSelectSearchHit = useCallback(
+    (hit: BookSearchHit) => {
+      const detail: AnchorDetail = {
+        anchorOffset: hit.matchOffset,
+        ...(hit.annotationId
+          ? {
+              scrollState: {
+                openNotes: [hit.annotationId],
+                expandedNotes: [],
+                inset: 62,
+                noteId: hit.annotationId,
+                bulk: false,
+              },
+            }
+          : {}),
+      };
+      void handleNavigateChapter(hit.chapterId, false, hit.blockId, detail).catch(
+        reportStorageError,
+      );
+    },
+    [handleNavigateChapter, reportStorageError],
+  );
+
+  const loadActiveBookChapters = useCallback(async (): Promise<RwmChapter[]> => {
+    if (!activeBook) return [];
+    const list = await listChaptersForBook(activeBook.bookId);
+    const orderMap = new Map(
+      (activeBook.manifest.chapters ?? []).map((c) => [c.id, c.order]),
+    );
+    return list.sort((a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999));
+  }, [activeBook]);
+
   const commitLeaveReader = useCallback(() => {
     openSeqRef.current += 1;
     setTocOpen(false);
     setGuidebookOpen(false);
+    setSearchOpen(false);
     setQuoteRequest(null);
     setActiveBook(null);
     setActiveChapter(null);
     setActiveGuidebook(null);
     setActiveBookmarks([]);
+    setActiveUserNotes([]);
   }, []);
 
   const handleBackToShelf = useCallback(() => {
@@ -567,7 +767,6 @@ export const App: React.FC<AppProps> = ({
     commitLeaveReader();
 
     if (shouldAnimateClose && leavingBook && pal && stats) {
-      pendingBackRef.current = false;
       setTransitionReq({
         mode: 'close-cover',
         book: leavingBook,
@@ -579,13 +778,8 @@ export const App: React.FC<AppProps> = ({
   }, [commitLeaveReader, progressMap, settings.bookOpenAnimation]);
 
   const handleTransitionComplete = useCallback(() => {
-    const shouldLeave = pendingBackRef.current;
-    pendingBackRef.current = false;
     setTransitionReq(null);
-    if (shouldLeave) {
-      commitLeaveReader();
-    }
-  }, [commitLeaveReader]);
+  }, []);
 
   useEffect(() => {
     if (!activeBook || notice?.type !== 'error') return;
@@ -634,6 +828,7 @@ export const App: React.FC<AppProps> = ({
             overlayOpen={Boolean(
               tocOpen ||
                 guidebookOpen ||
+                searchOpen ||
                 quoteRequest ||
                 soundscapeOpen ||
                 transitionReq ||
@@ -651,13 +846,17 @@ export const App: React.FC<AppProps> = ({
             initialScrollState={readerTarget.scrollState}
             navigationId={readerTarget.navigationId}
             bookmarks={activeBookmarks}
+            userNotes={activeUserNotes}
             onUpdateSettings={handleUpdateSettings}
             onProgressChange={handleProgressChange}
             onNavigateChapter={(targetChapterId, goToEnd, targetBlockId) =>
               void handleNavigateChapter(targetChapterId, goToEnd, targetBlockId).catch(reportStorageError)
             }
             onToggleDogEar={(payload) => void handleToggleDogEar(payload).catch(reportStorageError)}
+            onSaveUserNote={handleSaveUserNote}
+            onDeleteUserNote={handleDeleteUserNote}
             onOpenToc={() => { setTocTab('toc'); setTocOpen(true); }}
+            onOpenSearch={() => setSearchOpen(true)}
             onOpenGuidebook={
               hasUsableGuidebook ? () => setGuidebookOpen(true) : undefined
             }
@@ -669,8 +868,11 @@ export const App: React.FC<AppProps> = ({
             onPageTurnFoley={() => soundscapeEngine.playPaperFoley('turn')}
           />
 
-          {notice?.type === 'error' && (
-            <div className="rwm-reader-notice rwm-status-banner is-error" role="alert">
+          {notice && (
+            <div
+              className={`rwm-reader-notice rwm-status-banner ${notice.type === 'error' ? 'is-error' : ''}`}
+              role={notice.type === 'error' ? 'alert' : 'status'}
+            >
               <span>{notice.message}</span>
               <button type="button" className="rwm-btn-secondary" onClick={() => setNotice(null)}>
                 关闭
@@ -685,6 +887,7 @@ export const App: React.FC<AppProps> = ({
             chapters={orderedActiveChapters}
             currentChapterId={activeChapter.id}
             bookmarks={activeBookmarks}
+            userNotes={activeUserNotes}
             onClose={() => setTocOpen(false)}
             onSelectChapter={(chapterId) =>
               void handleNavigateChapter(chapterId, false).catch(reportStorageError)
@@ -693,6 +896,22 @@ export const App: React.FC<AppProps> = ({
               void handleNavigateChapter(bm.chapterId, false, bm.anchorBlockId, bm).catch(reportStorageError)
             }
             onDeleteBookmark={(bm) => void handleToggleDogEar(bm).catch(reportStorageError)}
+            onSelectUserNote={(note) =>
+              void handleNavigateChapter(note.chapterId, false, note.blockId, {
+                anchorOffset: note.startOffset,
+              }).catch(reportStorageError)
+            }
+            onDeleteUserNote={(note) => void handleDeleteUserNote(note.id).catch(reportStorageError)}
+            onExportNotes={handleExportActiveNotes}
+          />
+
+          <SearchDrawer
+            isOpen={searchOpen}
+            bookTitle={activeBook.manifest.title}
+            loadChapters={loadActiveBookChapters}
+            userNotes={activeUserNotes}
+            onSelectHit={handleSelectSearchHit}
+            onClose={() => setSearchOpen(false)}
           />
 
           {hasUsableGuidebook && (
@@ -717,6 +936,7 @@ export const App: React.FC<AppProps> = ({
           books={books}
           progressMap={progressMap}
           bookmarkCountMap={bookmarkCountMap}
+          readingStatsMap={readingStatsMap}
           theme={settings.theme}
           isBootstrapping={isBootstrapping}
           isImporting={isImporting}

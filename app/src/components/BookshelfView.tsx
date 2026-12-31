@@ -21,6 +21,7 @@ import { BookDossier } from './BookDossier';
 import { loadBookDossierMetrics, type BookDossierMetrics } from '../lib/bookDossierStats';
 import { getSpinePalette } from '../lib/spineGeometry';
 import type {
+  BookReadingStats,
   ReaderSettings,
   ReadingProgress,
   RwmChapterSummary,
@@ -42,6 +43,7 @@ export interface BookshelfViewProps {
   books: StoredBookSummary[];
   progressMap: Record<string, ReadingProgress>;
   bookmarkCountMap: Record<string, number>;
+  readingStatsMap?: Record<string, BookReadingStats>;
   theme: ReaderSettings['theme'];
   isBootstrapping?: boolean;
   isImporting?: boolean;
@@ -148,6 +150,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   books,
   progressMap,
   bookmarkCountMap,
+  readingStatsMap = {},
   theme,
   isBootstrapping = false,
   isImporting = false,
@@ -717,6 +720,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                   <BookDossier
                     book={dossierBook}
                     progress={progressMap[dossierBook.bookId]}
+                    readingStats={readingStatsMap[dossierBook.bookId]}
                     bookmarkCount={bookmarkCountMap[dossierBook.bookId] ?? 0}
                     metrics={dossierMetrics}
                     progressPercent={dossierStats.percent}
@@ -793,6 +797,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
             <section
               className="rwm-hero-editorial is-narrow"
               aria-label="当前书籍"
+              aria-hidden={detent !== 'mid'}
               style={{
                 opacity: clamp(1 - Math.max(upT * 1.8, downT * 1.9), 0, 1),
                 transform: `translateY(${(-upT * 26 + downT * 16).toFixed(1)}px) scale(${(
@@ -848,6 +853,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
             {dossierBook && dossierStats && (
               <section
                 className="rwm-dossier-stage"
+                aria-hidden={detent !== 'detail'}
                 style={{
                   opacity: clamp((downT - 0.16) / 0.72, 0, 1),
                   transform: `translateY(${((1 - clamp((downT - 0.16) / 0.72, 0, 1)) * 24).toFixed(
@@ -859,6 +865,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                 <BookDossier
                   book={dossierBook}
                   progress={progressMap[dossierBook.bookId]}
+                  readingStats={readingStatsMap[dossierBook.bookId]}
                   bookmarkCount={bookmarkCountMap[dossierBook.bookId] ?? 0}
                   metrics={dossierMetrics}
                   progressPercent={dossierStats.percent}

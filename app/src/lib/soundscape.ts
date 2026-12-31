@@ -54,6 +54,17 @@ const DEFAULT_STORAGE_KEY = 'rwm-soundscape-v1';
 const MIN_AUDIBLE_THRESHOLD = 0.08;
 const SLEEP_FADE_WINDOW_MS = 30_000;
 
+const TRACK_PAN: Record<SoundTrackId, number> = {
+  rain: -0.24,
+  wind: -0.14,
+  fire: 0.18,
+  stream: -0.18,
+  night: 0.32,
+  bamboo: 0.0,
+  bowl: 0.0,
+  pad: 0.06,
+};
+
 interface TrackRuntime {
   gain: GainNode;
   dispose: () => void;
@@ -275,8 +286,29 @@ export class SoundscapeEngine {
   private startTrackNodes(id: SoundTrackId, ctx: AudioContext): TrackRuntime {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.connect(this.masterGain ?? ctx.destination);
+    const dest = this.masterGain ?? ctx.destination;
     const cleanups: Array<() => void> = [];
+
+    // Gentle spatial stereo width on headphones when StereoPannerNode is available
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      try {
+        panner = ctx.createStereoPanner();
+        panner.pan.value = TRACK_PAN[id];
+        gain.connect(panner);
+        panner.connect(dest);
+        cleanups.push(() => {
+          try {
+            panner?.disconnect();
+          } catch {}
+        });
+      } catch {
+        panner = null;
+        gain.connect(dest);
+      }
+    } else {
+      gain.connect(dest);
+    }
 
     const makeLoopedNoise = (buffer: AudioBuffer) => {
       const src = ctx.createBufferSource();
@@ -415,6 +447,9 @@ export class SoundscapeEngine {
         eg.gain.linearRampToValueAtTime(0.085, now + 0.055);
         eg.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
         osc.connect(eg);
+        if (panner) {
+          panner.pan.value = (Math.random() - 0.5) * 0.9;
+        }
         eg.connect(gain);
         osc.start(now);
         osc.stop(now + 3.5);
@@ -650,7 +685,7 @@ export class SoundscapeEngine {
 
   setSleepTimer(minutes: SleepTimerMinutes): void {
     this.clearSleepTimers();
-    if (minutes === 0) {
+    if (minutes === 0 || !this.state.masterActive) {
       this.state = {
         ...this.state,
         sleepTimerMinutes: 0,
@@ -726,7 +761,7 @@ export class SoundscapeEngine {
 
       src.connect(bp);
       bp.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.masterGain ?? ctx.destination);
       src.start(now, 0, duration + 0.04);
       src.stop(now + duration + 0.05);
     } catch {

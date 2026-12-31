@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Copy, BookOpenText, Quote, X } from 'lucide-react';
+import { Copy, BookOpenText, Highlighter, PenLine, Quote, X } from 'lucide-react';
 import type { RwmAnnotation } from '../types/rwm';
 import { isAndroidNativePlatform } from '../lib/nativeBridge';
 
@@ -12,6 +12,9 @@ export interface ActiveTextSelection {
     width: number;
   };
   annotation: RwmAnnotation | null;
+  blockId?: string;
+  startOffset?: number;
+  endOffset?: number;
 }
 
 export interface SelectionActionBarProps {
@@ -19,6 +22,8 @@ export interface SelectionActionBarProps {
   docked?: boolean;
   onCopyText: () => void;
   onCopyWithNote?: () => void;
+  onHighlight?: () => void;
+  onAddNote?: () => void;
   onCreateQuoteCard: () => void;
   onDismiss: () => void;
 }
@@ -46,10 +51,88 @@ function rangeIntersectsElement(range: Range, el: HTMLElement): boolean {
   );
 }
 
+function getTokenRange(span: HTMLElement): { start: number; end: number } | null {
+  const base = Number(span.dataset.textStart);
+  if (!Number.isFinite(base)) return null;
+  const len = span.textContent?.length ?? 0;
+  return { start: base, end: base + len };
+}
+
+function findFirstTokenIn(node: Node): HTMLElement | null {
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as HTMLElement;
+    if (el.hasAttribute('data-text-start')) return el;
+    return el.querySelector<HTMLElement>('[data-text-start]');
+  }
+  return null;
+}
+
+function findLastTokenIn(node: Node): HTMLElement | null {
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as HTMLElement;
+    if (el.hasAttribute('data-text-start')) return el;
+    const all = el.querySelectorAll<HTMLElement>('[data-text-start]');
+    return all.length > 0 ? all[all.length - 1] : null;
+  }
+  return null;
+}
+
+function computeOffsetInBlock(
+  node: Node,
+  offset: number,
+  blockEl: HTMLElement,
+): number | null {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const tokenSpan = node.parentElement?.closest<HTMLElement>('[data-text-start]');
+    if (tokenSpan && blockEl.contains(tokenSpan)) {
+      const base = Number(tokenSpan.dataset.textStart);
+      if (Number.isFinite(base)) return base + offset;
+    }
+    return null;
+  }
+
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as HTMLElement;
+    const directSpan = el.closest<HTMLElement>('[data-text-start]');
+    if (directSpan && blockEl.contains(directSpan)) {
+      const r = getTokenRange(directSpan);
+      if (!r) return null;
+      if (offset <= 0) return r.start;
+      if (offset >= el.childNodes.length) return r.end;
+      let acc = 0;
+      for (let i = 0; i < offset; i += 1) {
+        acc += el.childNodes[i]?.textContent?.length ?? 0;
+      }
+      return r.start + acc;
+    }
+
+    // Container element endpoint (e.g. triple-click selecting a whole <p> or block)
+    if (blockEl.contains(el)) {
+      const children = el.childNodes;
+      for (let i = Math.max(0, offset); i < children.length; i += 1) {
+        const firstTok = findFirstTokenIn(children[i]);
+        if (firstTok) {
+          const r = getTokenRange(firstTok);
+          if (r) return r.start;
+        }
+      }
+      for (let i = Math.min(offset - 1, children.length - 1); i >= 0; i -= 1) {
+        const lastTok = findLastTokenIn(children[i]);
+        if (lastTok) {
+          const r = getTokenRange(lastTok);
+          if (r) return r.end;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Inspects a live DOM `Selection` inside the reading container.
  * Returns null if collapsed, whitespace-only, or outside the reading body.
- * Detects an overlapping annotated span even when selection starts or ends outside it.
+ * Resolves exact character offsets within a single paragraph block for personal highlights,
+ * and detects overlapping AI annotations even across token boundaries.
  */
 export function resolveSelectionInReader(
   selection: Selection | null,
@@ -68,8 +151,6 @@ export function resolveSelectionInReader(
   const endEl = closestElement(range.endContainer);
   if (!startEl || !endEl) return null;
   if (!container.contains(startEl) || !container.contains(endEl)) return null;
-
-  // Ignore selections inside UI buttons/controls
   if (startEl.closest('button') && endEl.closest('button')) return null;
 
   let matchedAnnotation: RwmAnnotation | null = null;
@@ -90,10 +171,29 @@ export function resolveSelectionInReader(
     }
   }
 
+  // Resolve exact block offsets when selection stays inside a single paragraph block (not inside a slip)
+  let blockId: string | undefined;
+  let startOffset: number | undefined;
+  let endOffset: number | undefined;
+  if (!startEl.closest('[data-slip-id]') && !endEl.closest('[data-slip-id]')) {
+    const startBlock = startEl.closest<HTMLElement>('[data-block-id]');
+    const endBlock = endEl.closest<HTMLElement>('[data-block-id]');
+    if (startBlock && endBlock && startBlock === endBlock && startBlock.dataset.blockId) {
+      const sOff = computeOffsetInBlock(range.startContainer, range.startOffset, startBlock);
+      const eOff = computeOffsetInBlock(range.endContainer, range.endOffset, startBlock);
+      if (sOff !== null && eOff !== null && eOff > sOff) {
+        blockId = startBlock.dataset.blockId;
+        startOffset = sOff;
+        endOffset = eOff;
+      }
+    }
+  }
+
   const rawRect =
     typeof range.getBoundingClientRect === 'function'
       ? range.getBoundingClientRect()
       : startEl.getBoundingClientRect();
+
   return {
     text,
     rect: {
@@ -103,14 +203,20 @@ export function resolveSelectionInReader(
       width: rawRect.width,
     },
     annotation: matchedAnnotation,
+    blockId,
+    startOffset,
+    endOffset,
   };
 }
 
 function shouldDockToBottom(explicitDocked?: boolean): boolean {
   if (typeof explicitDocked === 'boolean') return explicitDocked;
   if (isAndroidNativePlatform()) return true;
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(pointer: coarse)').matches;
+  if (typeof window !== 'undefined') {
+    if (window.innerWidth > 0 && window.innerWidth <= 520) return true;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(pointer: coarse)').matches;
+    }
   }
   return false;
 }
@@ -120,6 +226,8 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
   docked,
   onCopyText,
   onCopyWithNote,
+  onHighlight,
+  onAddNote,
   onCreateQuoteCard,
   onDismiss,
 }) => {
@@ -137,13 +245,29 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
 
   if (!selection) return null;
 
+  const canHighlight = Boolean(
+    selection.blockId &&
+      typeof selection.startOffset === 'number' &&
+      typeof selection.endOffset === 'number' &&
+      selection.endOffset > selection.startOffset,
+  );
+
   const isDocked = shouldDockToBottom(docked);
   let floatingStyle: React.CSSProperties | undefined;
 
   if (!isDocked && typeof window !== 'undefined') {
     const vw = window.innerWidth || 800;
+    const actionCount =
+      3 +
+      (selection.annotation && onCopyWithNote ? 1 : 0) +
+      (canHighlight && onHighlight ? 1 : 0) +
+      (canHighlight && onAddNote ? 1 : 0);
+    const estHalfWidth = Math.min(
+      Math.max(120, vw / 2 - 12),
+      Math.max(180, actionCount * 40),
+    );
     const centerX = selection.rect.left + selection.rect.width / 2;
-    const clampedX = Math.min(vw - 140, Math.max(140, centerX));
+    const clampedX = Math.min(vw - estHalfWidth, Math.max(estHalfWidth, centerX));
     const placeBelow = selection.rect.top < 78;
     const topPx = placeBelow
       ? Math.min((window.innerHeight || 720) - 64, selection.rect.bottom + 10)
@@ -161,7 +285,6 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
       role="toolbar"
       aria-label="选中文字操作"
       onMouseDown={(e) => {
-        // Keep DOM selection intact until button click executes.
         e.preventDefault();
         e.stopPropagation();
       }}
@@ -187,7 +310,37 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
             onClick={onCopyWithNote}
           >
             <BookOpenText size={14} strokeWidth={1.7} />
-            <span>复制原文+解读</span>
+            <span>含解读</span>
+          </button>
+        </>
+      )}
+
+      {canHighlight && onHighlight && (
+        <>
+          <span className="rwm-selection-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="rwm-selection-btn"
+            data-action="highlight"
+            onClick={onHighlight}
+          >
+            <Highlighter size={14} strokeWidth={1.7} />
+            <span>划线</span>
+          </button>
+        </>
+      )}
+
+      {canHighlight && onAddNote && (
+        <>
+          <span className="rwm-selection-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="rwm-selection-btn"
+            data-action="add-note"
+            onClick={onAddNote}
+          >
+            <PenLine size={14} strokeWidth={1.7} />
+            <span>记一笔</span>
           </button>
         </>
       )}
@@ -201,7 +354,7 @@ export const SelectionActionBar: React.FC<SelectionActionBarProps> = ({
         onClick={onCreateQuoteCard}
       >
         <Quote size={14} strokeWidth={1.7} />
-        <span>制作书摘卡</span>
+        <span>书摘卡</span>
       </button>
 
       <span className="rwm-selection-divider" aria-hidden="true" />

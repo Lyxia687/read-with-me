@@ -1,6 +1,7 @@
 param(
     [string]$PreloadRwm = "",
-    [string]$Version = "1.3"
+    [string]$Version = "1.4",
+    [switch]$IncludeDefaultClassics
 )
 
 Set-StrictMode -Version Latest
@@ -31,13 +32,19 @@ $ReleasePath = Join-Path $DeliverablesDir "$ExpectedAppLabel-v$Version.apk"
 # Stage under an ASCII file name until every check succeeds.
 $OutputApkPath = Join-Path $BuildToolsRoot "_verified_release.apk"
 $DefaultRwmPath = Join-Path $RepoRoot "books\tao-te-ching\tao-te-ching.rwm"
+$SecondaryClassicSpecs = @(
+    @{ Name = "xiaoyaoyou.rwm"; Canonical = (Join-Path $RepoRoot "books\xiaoyaoyou\xiaoyaoyou.rwm") },
+    @{ Name = "renjian-cihua.rwm"; Canonical = (Join-Path $RepoRoot "books\renjian-cihua\renjian-cihua.rwm") }
+)
 $CanonicalRwmPath = if ($PreloadRwm) {
     if ([System.IO.Path]::IsPathRooted($PreloadRwm)) { $PreloadRwm } else { Join-Path $RepoRoot $PreloadRwm }
 } else {
     $DefaultRwmPath
 }
-$PreloadedRwmPath = Join-Path $AppDir "public\preloaded\tao-te-ching.rwm"
+$PreloadedDir = Join-Path $AppDir "public\preloaded"
+$PreloadedRwmPath = Join-Path $PreloadedDir "tao-te-ching.rwm"
 $ApkPreloadedEntryPath = "assets/public/preloaded/tao-te-ching.rwm"
+$PreloadedBackupDir = Join-Path $BuildToolsRoot "_preloaded_backup"
 
 $KeystorePath = Join-Path $BuildToolsRoot "readwithme-release.keystore"
 $KeyAlias = if ($env:RWM_KEY_ALIAS) { $env:RWM_KEY_ALIAS } else { "readwithme" }
@@ -130,22 +137,32 @@ $originalEnv = @{}
 foreach ($name in @("JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "PATH")) {
     $originalEnv[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
+$restorePreloadedOnExit = $false
 try {
 $env:JAVA_HOME = $JdkDir
 $env:ANDROID_HOME = $AndroidSdkDir
 $env:ANDROID_SDK_ROOT = $AndroidSdkDir
 $env:PATH = "$JdkDir\bin;$AndroidSdkDir\platform-tools;$BuildTools34Dir;$env:PATH"
 
-# 2. Ensure preloaded .rwm asset matches canonical deliverable
-Write-Step "Verifying canonical preloaded .rwm asset..."
+# 2. Ensure preloaded .rwm assets match expected build mode
+Write-Step "Verifying canonical preloaded .rwm asset(s)..."
 if (-not (Test-Path $CanonicalRwmPath)) {
     throw "Canonical deliverable .rwm missing: $CanonicalRwmPath"
 }
-$canonicalHash = (Get-FileHash -Algorithm SHA256 -Path $CanonicalRwmPath).Hash.ToUpperInvariant()
-$preloadedDir = Split-Path -Parent $PreloadedRwmPath
-if (-not (Test-Path $preloadedDir)) {
-    New-Item -ItemType Directory -Path $preloadedDir -Force | Out-Null
+if (-not (Test-Path $PreloadedDir)) {
+    New-Item -ItemType Directory -Path $PreloadedDir -Force | Out-Null
 }
+if ($PreloadRwm) {
+    if (Test-Path $PreloadedBackupDir) { Remove-Item -Path $PreloadedBackupDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $PreloadedBackupDir -Force | Out-Null
+    Get-ChildItem -Path $PreloadedDir -Filter "*.rwm" -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $PreloadedBackupDir $_.Name) -Force
+    }
+    $restorePreloadedOnExit = $true
+}
+
+$expectedPreloadedEntries = @()
+$canonicalHash = (Get-FileHash -Algorithm SHA256 -Path $CanonicalRwmPath).Hash.ToUpperInvariant()
 $needsCopy = $true
 if (Test-Path $PreloadedRwmPath) {
     $preloadedHash = (Get-FileHash -Algorithm SHA256 -Path $PreloadedRwmPath).Hash.ToUpperInvariant()
@@ -157,7 +174,43 @@ if ($needsCopy) {
     Copy-Item -Path $CanonicalRwmPath -Destination $PreloadedRwmPath -Force
     Write-Host "Updated $PreloadedRwmPath from canonical deliverable ($canonicalHash)"
 } else {
-    Write-Host "Preloaded .rwm matches canonical deliverable (SHA-256: $canonicalHash)"
+    Write-Host "Preloaded primary .rwm matches canonical deliverable (SHA-256: $canonicalHash)"
+}
+$expectedPreloadedEntries += @{
+    ApkEntry = $ApkPreloadedEntryPath
+    Canonical = $CanonicalRwmPath
+    Hash = $canonicalHash
+    Size = (Get-Item -Path $CanonicalRwmPath).Length
+}
+
+$bundleSecondaryClassics = (-not $PreloadRwm) -or $IncludeDefaultClassics.IsPresent
+foreach ($sec in $SecondaryClassicSpecs) {
+    $destPath = Join-Path $PreloadedDir $sec.Name
+    if ($bundleSecondaryClassics) {
+        if (-not (Test-Path $sec.Canonical)) {
+            throw "Canonical secondary classic missing: $($sec.Canonical)"
+        }
+        $secHash = (Get-FileHash -Algorithm SHA256 -Path $sec.Canonical).Hash.ToUpperInvariant()
+        $secNeedsCopy = $true
+        if (Test-Path $destPath) {
+            if ((Get-FileHash -Algorithm SHA256 -Path $destPath).Hash.ToUpperInvariant() -eq $secHash) {
+                $secNeedsCopy = $false
+            }
+        }
+        if ($secNeedsCopy) {
+            Copy-Item -Path $sec.Canonical -Destination $destPath -Force
+            Write-Host "Updated $destPath ($secHash)"
+        }
+        $expectedPreloadedEntries += @{
+            ApkEntry = "assets/public/preloaded/$($sec.Name)"
+            Canonical = $sec.Canonical
+            Hash = $secHash
+            Size = (Get-Item -Path $sec.Canonical).Length
+        }
+    } elseif (Test-Path $destPath) {
+        Remove-Item -LiteralPath $destPath -Force
+        Write-Host "Excluded secondary classic $($sec.Name) for single-book -PreloadRwm build"
+    }
 }
 
 # 3. Write app/android/local.properties (gitignored)
@@ -310,36 +363,52 @@ if ($badgingOut -notmatch ("application-label:'" + [regex]::Escape($ExpectedAppL
     throw "APK badging check failed: expected application-label:'$ExpectedAppLabel'."
 }
 
-Write-Step "Verifying bundled preloaded .rwm inside APK matches canonical deliverable byte-for-byte..."
-$canonicalSize = (Get-Item -Path $CanonicalRwmPath).Length
+Write-Step "Verifying bundled preloaded .rwm asset(s) inside APK match canonical deliverables byte-for-byte..."
 $zip = [System.IO.Compression.ZipFile]::OpenRead($OutputApkPath)
 try {
-    $entry = $zip.GetEntry($ApkPreloadedEntryPath)
-    if (-not $entry) {
-        throw "APK is missing bundled preloaded entry: $ApkPreloadedEntryPath"
+    foreach ($spec in $expectedPreloadedEntries) {
+        $entry = $zip.GetEntry($spec.ApkEntry)
+        if (-not $entry) {
+            throw "APK is missing bundled preloaded entry: $($spec.ApkEntry)"
+        }
+        $entryStream = $entry.Open()
+        try {
+            $entryHash = Get-Sha256HexFromStream -Stream $entryStream
+        } finally {
+            $entryStream.Dispose()
+        }
+        $entrySize = $entry.Length
+        if (($entrySize -ne $spec.Size) -or ($entryHash -ne $spec.Hash)) {
+            throw "Preloaded .rwm mismatch for $($spec.ApkEntry)! APK ($entrySize bytes, $entryHash) != canonical ($($spec.Size) bytes, $($spec.Hash))."
+        }
+        Write-Host "Bundled $($spec.ApkEntry) verified byte-identical ($entrySize bytes, SHA-256: $entryHash)"
     }
-    $entryStream = $entry.Open()
-    try {
-        $entryHash = Get-Sha256HexFromStream -Stream $entryStream
-    } finally {
-        $entryStream.Dispose()
+    if (-not $bundleSecondaryClassics) {
+        foreach ($sec in $SecondaryClassicSpecs) {
+            $unexpectedEntry = "assets/public/preloaded/$($sec.Name)"
+            if ($zip.GetEntry($unexpectedEntry)) {
+                throw "Custom single-book APK unexpectedly contains $unexpectedEntry"
+            }
+        }
     }
-    $entrySize = $entry.Length
 } finally {
     $zip.Dispose()
 }
 
-if (($entrySize -ne $canonicalSize) -or ($entryHash -ne $canonicalHash)) {
-    throw "Preloaded .rwm mismatch! APK entry ($entrySize bytes, SHA-256 $entryHash) != canonical deliverable ($canonicalSize bytes, SHA-256 $canonicalHash)."
-}
-
-Write-Host "Bundled $ApkPreloadedEntryPath verified byte-identical ($entrySize bytes, SHA-256: $entryHash)"
 Copy-Item -LiteralPath $OutputApkPath -Destination $ReleasePath -Force
 if ((Get-FileHash -LiteralPath $OutputApkPath).Hash -ne (Get-FileHash -LiteralPath $ReleasePath).Hash) {
     throw "Delivered APK differs from the verified build."
 }
 Write-Step "SUCCESS! Signed release APK ready at: $ReleasePath"
 } finally {
+    if ($restorePreloadedOnExit -and (Test-Path $PreloadedBackupDir)) {
+        Get-ChildItem -Path $PreloadedDir -Filter "*.rwm" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        Get-ChildItem -Path $PreloadedBackupDir -Filter "*.rwm" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $PreloadedDir $_.Name) -Force
+        }
+        Remove-Item -Path $PreloadedBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Restored app/public/preloaded/ to original OSS classics cleanly."
+    }
     foreach ($name in $originalEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $originalEnv[$name], "Process")
     }

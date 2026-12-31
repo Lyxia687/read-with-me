@@ -21,17 +21,21 @@ import {
   Minus,
   Plus,
   AudioLines,
+  Search,
 } from 'lucide-react';
 import type {
   AnchorDetail,
   DogEarBookmark,
+  HighlightColor,
   QuoteCardRequest,
   ReaderSettings,
   RwmAnnotation,
   RwmBlock,
   RwmChapter,
   StoredBookSummary,
+  UserNote,
 } from '../types/rwm';
+import type { SaveUserNoteInput } from '../lib/db';
 import { segmentParagraph } from '../lib/segmentParagraph';
 import {
   computeSpreadMetrics,
@@ -53,6 +57,7 @@ import {
   resolveSelectionInReader,
   type ActiveTextSelection,
 } from './SelectionActionBar';
+import { NoteComposerModal } from './NoteComposerModal';
 import { copyPlainText, formatQuoteAndAnnotation } from '../lib/clipboard';
 import '../styles/book-themes.css';
 
@@ -97,6 +102,12 @@ export interface ReaderViewProps {
   soundActive?: boolean;
   onOpenSoundscape?: () => void;
   onPageTurnFoley?: () => void;
+  userNotes?: UserNote[];
+  onSaveUserNote?: (
+    input: Omit<SaveUserNoteInput, 'bookId'>,
+  ) => Promise<boolean | void> | boolean | void;
+  onDeleteUserNote?: (noteId: string) => Promise<boolean | void> | boolean | void;
+  onOpenSearch?: () => void;
 }
 
 interface ViewportBox {
@@ -136,6 +147,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   soundActive = false,
   onOpenSoundscape,
   onPageTurnFoley,
+  userNotes = [],
+  onSaveUserNote,
+  onDeleteUserNote,
+  onOpenSearch,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -170,8 +185,37 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     return map;
   }, [chapterAnnotations]);
   const [activeSelection, setActiveSelection] = useState<ActiveTextSelection | null>(null);
+  const [noteComposer, setNoteComposer] = useState<{
+    id?: string;
+    blockId: string;
+    startOffset: number;
+    endOffset: number;
+    quote: string;
+    color: HighlightColor;
+    note: string;
+    createdAt?: number;
+  } | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const chapterUserNotesByBlock = useMemo(() => {
+    const map = new Map<string, UserNote[]>();
+    for (const n of userNotes) {
+      if (n.chapterId !== chapter.id) continue;
+      const list = map.get(n.blockId);
+      if (list) list.push(n);
+      else map.set(n.blockId, [n]);
+    }
+    return map;
+  }, [chapter.id, userNotes]);
+
+  const chapterUserNoteById = useMemo(() => {
+    const map = new Map<string, UserNote>();
+    for (const n of userNotes) {
+      if (n.chapterId === chapter.id) map.set(n.id, n);
+    }
+    return map;
+  }, [chapter.id, userNotes]);
   // A newer edition may no longer contain every saved note.
   const [openSlipIds, setOpenSlipIds] = useState(() => {
     const available = new Set(chapterAnnotations.map(ann => ann.id));
@@ -560,6 +604,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     );
   }, [continuous, visibleBookmark, bookmarks, chapter.id, blockOffsets, spreadIndex, metrics, totalSpreads]);
 
+  const clearTextSelection = useCallback(() => {
+    setActiveSelection(null);
+    try {
+      window.getSelection?.()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear failures
+    }
+  }, []);
+
   const commitSpreadTurn = useCallback(
     (nextSpread: number, direction: 'next' | 'prev' | null) => {
       const track = trackRef.current;
@@ -584,10 +637,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setSpreadIndex(clamped);
       reportPosition(fallbackRatioRef.current);
       if (direction) {
+        clearTextSelection();
         onPageTurnFoley?.();
       }
     },
-    [blockOffsets, metrics, onPageTurnFoley, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
+    [blockOffsets, clearTextSelection, metrics, onPageTurnFoley, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
   );
 
   const goPrevSpread = useCallback(() => {
@@ -612,10 +666,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     onNavigateChapter,
   ]);
 
-  // Keyboard ArrowLeft / ArrowRight support
+  // Keyboard ArrowLeft / ArrowRight & Ctrl/Cmd+F search support
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (overlayOpen || e.defaultPrevented) return;
+      if (overlayOpen || noteComposer || e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && onOpenSearch) {
+        e.preventDefault();
+        onOpenSearch();
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         if (chromeOpen) setChromeOpen(false);
@@ -656,7 +715,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goPrevSpread, goNextSpread, chromeOpen, overlayOpen, leaveReader, continuous]);
+  }, [
+    goPrevSpread,
+    goNextSpread,
+    chromeOpen,
+    overlayOpen,
+    noteComposer,
+    onOpenSearch,
+    leaveReader,
+    continuous,
+  ]);
 
   const pinSource = (ann: RwmAnnotation) => {
     const track = trackRef.current;
@@ -767,15 +835,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
   }, []);
 
-  const clearTextSelection = useCallback(() => {
-    setActiveSelection(null);
-    try {
-      window.getSelection?.()?.removeAllRanges();
-    } catch {
-      // Ignore selection clear failures
-    }
-  }, []);
-
   // Dismiss SelectionActionBar whenever any drawer, modal, or soundscape sheet opens
   useEffect(() => {
     if (overlayOpen) {
@@ -830,6 +889,65 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       showToast(ok ? '已复制原文与解读' : '复制失败，请重试');
     });
   }, [activeSelection, clearTextSelection, openLayer2Ids, showToast]);
+
+  const handleQuickHighlight = useCallback(() => {
+    if (
+      !activeSelection?.blockId ||
+      typeof activeSelection.startOffset !== 'number' ||
+      typeof activeSelection.endOffset !== 'number' ||
+      !onSaveUserNote
+    ) {
+      return;
+    }
+    const payload: Omit<SaveUserNoteInput, 'bookId'> = {
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      blockId: activeSelection.blockId,
+      startOffset: activeSelection.startOffset,
+      endOffset: activeSelection.endOffset,
+      quote: activeSelection.text,
+      color: 'cinnabar',
+    };
+    clearTextSelection();
+    void Promise.resolve(onSaveUserNote(payload))
+      .then((ok) => {
+        if (ok !== false) showToast('已添加划线');
+      })
+      .catch(() => {});
+  }, [activeSelection, chapter.id, chapter.title, clearTextSelection, onSaveUserNote, showToast]);
+
+  const handleOpenNoteComposerFromSelection = useCallback(() => {
+    if (
+      !activeSelection?.blockId ||
+      typeof activeSelection.startOffset !== 'number' ||
+      typeof activeSelection.endOffset !== 'number'
+    ) {
+      return;
+    }
+    const draft = {
+      blockId: activeSelection.blockId,
+      startOffset: activeSelection.startOffset,
+      endOffset: activeSelection.endOffset,
+      quote: activeSelection.text,
+      color: 'cinnabar' as HighlightColor,
+      note: '',
+    };
+    clearTextSelection();
+    setNoteComposer(draft);
+  }, [activeSelection, clearTextSelection]);
+
+  const handleOpenExistingNote = useCallback((existing: UserNote) => {
+    setNoteComposer({
+      id: existing.id,
+      blockId: existing.blockId,
+      startOffset: existing.startOffset,
+      endOffset: existing.endOffset,
+      quote: existing.quote,
+      color: existing.color,
+      note: existing.note ?? '',
+      createdAt: existing.createdAt,
+    });
+  }, []);
 
   const handleCreateSelectedQuoteCard = useCallback(() => {
     if (!activeSelection) return;
@@ -1040,6 +1158,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
 
         <div className="rwm-chrome-actions">
+          {onOpenSearch && (
+            <button
+              type="button"
+              className="rwm-chrome-btn"
+              onClick={onOpenSearch}
+              aria-label="全书搜索"
+            >
+              <Search size={15} />
+              <span>搜索</span>
+            </button>
+          )}
+
           {onOpenSoundscape && (
             <button
               type="button"
@@ -1110,7 +1240,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <div
             ref={pageClipRef}
             className="rwm-page-clip"
-            onScroll={continuous ? handleScroll : undefined}
+            onScroll={continuous ? () => { clearTextSelection(); handleScroll(); } : undefined}
             style={continuous ? undefined : {
               width: `${metrics.usableWidth}px`,
               height: `${viewport.stageInnerHeight}px`,
@@ -1199,19 +1329,30 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   );
                 }
 
-                const tokens = segmentParagraph(block.text, block.styles, block.annotations);
+                const blockUserNotes = chapterUserNotesByBlock.get(block.id);
+                const tokens = segmentParagraph(
+                  block.text,
+                  block.styles,
+                  block.annotations,
+                  blockUserNotes,
+                );
                 const annMap = new Map(block.annotations?.map(ann => [ann.id, ann]));
                 const isEpigraph = block.type === 'epigraph';
                 const Container = isEpigraph ? 'blockquote' : 'div';
                 const pieces: React.ReactNode[] = [];
                 let line: React.ReactNode[] = [];
+                const emittedPinIds = new Set<string>();
 
                 tokens.forEach((tok, idx) => {
                   const ann = tok.annotationId ? annMap.get(tok.annotationId) : undefined;
+                  const uNote = tok.userNoteId ? chapterUserNoteById.get(tok.userNoteId) : undefined;
                   const open = Boolean(ann && openSlipIds.has(ann.id));
                   const classes = [
-                    tok.bold && 'rwm-token-bold', tok.italic && 'rwm-token-italic',
-                    ann && 'rwm-annotated-span', open && 'is-open',
+                    tok.bold && 'rwm-token-bold',
+                    tok.italic && 'rwm-token-italic',
+                    ann && 'rwm-annotated-span',
+                    open && 'is-open',
+                    uNote && `rwm-user-hl is-hl-${uNote.color}`,
                   ].filter(Boolean).join(' ');
                   line.push(
                     <span
@@ -1219,31 +1360,88 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                       className={classes || undefined}
                       data-text-start={tok.start}
                       data-annotation-id={ann?.id}
-                      role={ann ? 'button' : undefined}
-                      tabIndex={ann ? 0 : undefined}
+                      data-user-note-id={uNote?.id}
+                      role={ann || uNote ? 'button' : undefined}
+                      tabIndex={ann || uNote ? 0 : undefined}
                       aria-expanded={ann ? open : undefined}
-                      onClick={ann ? (e) => {
-                        e.stopPropagation();
-                        const isDrag = isFreshSelectionDrag();
-                        pointerDownInfoRef.current = null;
-                        if (isDrag || consumeClickSuppression()) return;
-                        if (activeSelection || window.getSelection?.()?.toString().trim()) {
-                          clearTextSelection();
-                          return;
-                        }
-                        handleToggleAnnotation(ann);
-                      } : undefined}
-                      onKeyDown={ann ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleToggleAnnotation(ann);
-                        }
-                      } : undefined}
+                      onClick={
+                        ann
+                          ? (e) => {
+                              e.stopPropagation();
+                              const isDrag = isFreshSelectionDrag();
+                              pointerDownInfoRef.current = null;
+                              if (isDrag || consumeClickSuppression()) return;
+                              if (activeSelection || window.getSelection?.()?.toString().trim()) {
+                                clearTextSelection();
+                                return;
+                              }
+                              handleToggleAnnotation(ann);
+                            }
+                          : uNote
+                            ? (e) => {
+                                e.stopPropagation();
+                                const isDrag = isFreshSelectionDrag();
+                                pointerDownInfoRef.current = null;
+                                if (isDrag || consumeClickSuppression()) return;
+                                if (activeSelection || window.getSelection?.()?.toString().trim()) {
+                                  clearTextSelection();
+                                  return;
+                                }
+                                handleOpenExistingNote(uNote);
+                              }
+                            : undefined
+                      }
+                      onKeyDown={
+                        ann
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleToggleAnnotation(ann);
+                              }
+                            }
+                          : uNote
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleOpenExistingNote(uNote);
+                                }
+                              }
+                            : undefined
+                      }
                     >
                       {tok.text}
                     </span>,
                   );
+
+                  // Emit each personal highlight's ink pin exactly once at its true endOffset
+                  // (including notes shadowed by newer overlapping highlights).
+                  const isLastToken = idx === tokens.length - 1;
+                  const endingNotes = (blockUserNotes ?? []).filter((n) => {
+                    if (emittedPinIds.has(n.id)) return false;
+                    return (
+                      (n.endOffset > tok.start && n.endOffset <= tok.end) ||
+                      isLastToken
+                    );
+                  });
+                  for (const pinNote of endingNotes) {
+                    emittedPinIds.add(pinNote.id);
+                    line.push(
+                      <button
+                        key={`upin-${pinNote.id}`}
+                        type="button"
+                        className={`rwm-user-note-pin is-${pinNote.color} ${pinNote.note ? 'has-note' : ''}`}
+                        data-edit-user-note-id={pinNote.id}
+                        aria-label={pinNote.note ? '查看或编辑个人批注' : '编辑个人划线'}
+                        title={pinNote.note || '编辑划线'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenExistingNote(pinNote);
+                        }}
+                      />,
+                    );
+                  }
 
                   // Styles can split a single quote into multiple tokens. Insert
                   // the note exactly once, directly after the last token.
@@ -1322,13 +1520,62 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         <span ref={railRef} className="rwm-reading-rail" style={{ transform: `scaleX(${progress})` }} />
       </div>
 
-      {/* Free-selection action bar (Copy vs Copy+Note vs Quote Card) */}
+      {/* Free-selection action bar (Copy vs Copy+Note vs Highlight vs Note vs Quote Card) */}
       <SelectionActionBar
-        selection={overlayOpen ? null : activeSelection}
+        selection={overlayOpen || noteComposer ? null : activeSelection}
         onCopyText={handleCopySelectedText}
         onCopyWithNote={activeSelection?.annotation ? handleCopySelectedWithNote : undefined}
+        onHighlight={onSaveUserNote ? handleQuickHighlight : undefined}
+        onAddNote={onSaveUserNote ? handleOpenNoteComposerFromSelection : undefined}
         onCreateQuoteCard={handleCreateSelectedQuoteCard}
         onDismiss={clearTextSelection}
+      />
+
+      <NoteComposerModal
+        isOpen={Boolean(noteComposer)}
+        quote={noteComposer?.quote ?? ''}
+        initialColor={noteComposer?.color ?? 'cinnabar'}
+        initialNote={noteComposer?.note ?? ''}
+        isEditing={Boolean(noteComposer?.id)}
+        onSave={({ color, note }) => {
+          if (!noteComposer || !onSaveUserNote) return;
+          const payload: Omit<SaveUserNoteInput, 'bookId'> = {
+            id: noteComposer.id,
+            chapterId: chapter.id,
+            chapterTitle: chapter.title,
+            blockId: noteComposer.blockId,
+            startOffset: noteComposer.startOffset,
+            endOffset: noteComposer.endOffset,
+            quote: noteComposer.quote,
+            color,
+            note: note || undefined,
+            createdAt: noteComposer.createdAt,
+          };
+          void Promise.resolve(onSaveUserNote(payload))
+            .then((ok) => {
+              if (ok !== false) {
+                setNoteComposer(null);
+                showToast(note ? '已保存批注' : '已更新划线');
+              }
+            })
+            .catch(() => {});
+        }}
+        onDelete={
+          noteComposer?.id && onDeleteUserNote
+            ? () => {
+                const delId = noteComposer.id!;
+                void Promise.resolve(onDeleteUserNote(delId))
+                  .then((ok) => {
+                    if (ok !== false) {
+                      setNoteComposer(null);
+                      showToast('已移除划线');
+                    }
+                  })
+                  .catch(() => {});
+              }
+            : undefined
+        }
+        onClose={() => setNoteComposer(null)}
       />
 
       {copyToast && (

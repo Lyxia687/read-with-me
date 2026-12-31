@@ -6,6 +6,44 @@
 
 ---
 
+## ⚡ 极速模式：一键自动化伴读建书（`tools.auto_annotate`）
+
+自 v1.4 起，仓库内置**零第三方依赖**（仅用 Python 3.11 标准库）的一键自动化脚本 `tools/auto_annotate.py`，自动串起「EPUB 提取 → 逐批生成双层夹笺/路标/茶歇/小手账 → 失败自动纠偏重试 → 断点续传 → 无损校验打包 `.rwm`」，支持 OpenAI、DeepSeek、Kimi、通义千问、OpenRouter、本地 Ollama 以及 Google Gemini REST API：
+
+```powershell
+# 示例 1：使用任意 OpenAI 兼容接口（如 DeepSeek / OpenAI / Kimi / OpenRouter）
+$env:OPENAI_API_KEY = "sk-..."
+python -m tools.auto_annotate `
+  --epub "path\to\your-book.epub" `
+  --out "deliverables\your-book-伴读版.rwm" `
+  --provider openai `
+  --base-url "https://api.deepseek.com/v1" `
+  --model "deepseek-chat"
+
+# 示例 2：使用 Google Gemini API
+$env:GEMINI_API_KEY = "AIza..."
+python -m tools.auto_annotate `
+  --epub "path\to\your-book.epub" `
+  --out "deliverables\your-book-伴读版.rwm" `
+  --provider gemini `
+  --model "gemini-2.5-flash"
+
+# 示例 3：使用本机 Ollama（免 API Key）
+python -m tools.auto_annotate `
+  --epub "path\to\your-book.epub" `
+  --out "deliverables\your-book-伴读版.rwm" `
+  --provider openai `
+  --base-url "http://127.0.0.1:11434/v1" `
+  --model "qwen2.5:14b"
+```
+
+- **断点续传**：默认开启 `--resume`，中途断网或限流后重新运行同一条命令，会自动跳过已通过校验的批次（如需全部重跑加 `--no-resume`）。
+- **严格校验与自愈**：每批输出都会对照原文逐字验证 `exactQuote` 偏移、无重叠区间与路标完整性；若模型偶发格式错误，脚本会自动把报错反馈给模型最多重试 `--max-retries 3` 次。
+
+如果你更希望由 AI 编程助手或人工精雕细琢每一批夹笺，请继续使用下方经典三步手工/半自动流程：
+
+---
+
 ## 目录约定
 
 建议在工作区外或临时工作目录按 `<book_slug>/` 组织单本书的构建产物：

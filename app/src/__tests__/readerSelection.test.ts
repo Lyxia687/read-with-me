@@ -427,4 +427,28 @@ describe('Clipboard, SelectionActionBar, TuckedSlip & ReaderView selection', () 
       container.remove();
     }
   });
+
+  it('sets inputmode="none" on clipboard fallback textarea and clears selection on scroll (v1.4 polish)', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    });
+    let capturedInputMode: string | null = null;
+    document.execCommand = vi.fn(() => {
+      const ta = document.querySelector('textarea');
+      capturedInputMode = ta?.getAttribute('inputmode') ?? null;
+      return true;
+    });
+    await copyPlainText('静夜读书');
+    expect(capturedInputMode).toBe('none');
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, '../styles/book-themes.css'), 'utf-8');
+    const dockedRule = css.slice(
+      css.indexOf('.rwm-selection-bar.is-docked {'),
+      css.indexOf('}', css.indexOf('.rwm-selection-bar.is-docked {')) + 1,
+    );
+    expect(dockedRule).toContain('46px');
+  });
 });

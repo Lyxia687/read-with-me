@@ -13,16 +13,23 @@ export interface BookDossierMetrics {
 
 const MAX_EXCERPT_CHARS = 84;
 const dossierCache = new Map<string, BookDossierMetrics>();
+const annotationCountCache = new Map<string, number>();
 
 export function clearDossierCache(bookId?: string): void {
   if (!bookId) {
     dossierCache.clear();
+    annotationCountCache.clear();
     return;
   }
   const prefix = `${bookId}:`;
   for (const key of dossierCache.keys()) {
     if (key.startsWith(prefix)) {
       dossierCache.delete(key);
+    }
+  }
+  for (const key of annotationCountCache.keys()) {
+    if (key.startsWith(prefix)) {
+      annotationCountCache.delete(key);
     }
   }
 }
@@ -100,23 +107,30 @@ export async function loadBookDossierMetrics(
   const totalChapters = orderedChapters.length;
   const totalRecaps = orderedChapters.filter((c) => c.hasRecap).length;
 
-  let totalAnnotations = 0;
+  const countKey = `${book.bookId}:${book.importedAt}`;
+  let totalAnnotations = annotationCountCache.get(countKey) ?? -1;
   let lastExcerpt = '';
 
   try {
-    const allChapters = await listChaptersForBook(book.bookId);
-    for (const ch of allChapters) {
-      for (const block of ch.blocks ?? []) {
-        totalAnnotations += block.annotations?.length ?? 0;
+    let activeChapter: RwmChapter | null = null;
+    if (totalAnnotations < 0) {
+      const allChapters = await listChaptersForBook(book.bookId);
+      totalAnnotations = 0;
+      for (const ch of allChapters) {
+        for (const block of ch.blocks ?? []) {
+          totalAnnotations += block.annotations?.length ?? 0;
+        }
       }
+      annotationCountCache.set(countKey, totalAnnotations);
+      activeChapter =
+        (targetChapterSummary &&
+          allChapters.find((c) => c.id === targetChapterSummary.id)) ||
+        null;
     }
 
-    const activeChapter =
-      (targetChapterSummary &&
-        allChapters.find((c) => c.id === targetChapterSummary.id)) ||
-      (targetChapterSummary
-        ? await getChapter(book.bookId, targetChapterSummary.id)
-        : null);
+    if (!activeChapter && targetChapterSummary) {
+      activeChapter = await getChapter(book.bookId, targetChapterSummary.id);
+    }
 
     if (activeChapter) {
       lastExcerpt = extractExcerptFromChapter(
@@ -126,6 +140,7 @@ export async function loadBookDossierMetrics(
       );
     }
   } catch {
+    if (totalAnnotations < 0) totalAnnotations = 0;
     // Graceful fallback if IndexedDB read is temporarily unavailable.
   }
 

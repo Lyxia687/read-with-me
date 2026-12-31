@@ -1,4 +1,10 @@
-import type { ParagraphToken, RwmAnnotation, StyleSpan } from '../types/rwm';
+import type {
+  HighlightColor,
+  ParagraphToken,
+  RwmAnnotation,
+  StyleSpan,
+  UserNote,
+} from '../types/rwm';
 
 function clampOffset(offset: number, length: number): number {
   if (!Number.isFinite(offset)) return 0;
@@ -10,12 +16,14 @@ function clampOffset(offset: number, length: number): number {
 
 /**
  * Segment a paragraph string into non-overlapping contiguous tokens using a
- * boundary-point sweep across inline `StyleSpan`s and `RwmAnnotation` ranges.
+ * boundary-point sweep across inline `StyleSpan`s, `RwmAnnotation` ranges,
+ * and optional personal `UserNote` highlights.
  */
 export function segmentParagraph(
   text: string,
   styles?: StyleSpan[],
   annotations?: RwmAnnotation[],
+  userNotes?: UserNote[],
 ): ParagraphToken[] {
   const len = text.length;
   if (len === 0) {
@@ -55,6 +63,19 @@ export function segmentParagraph(
     }
   }
 
+  const validNotes: Array<{ id: string; color: HighlightColor; start: number; end: number }> = [];
+  if (userNotes) {
+    for (const note of userNotes) {
+      const start = clampOffset(note.startOffset, len);
+      const end = clampOffset(note.endOffset, len);
+      if (start < end) {
+        validNotes.push({ id: note.id, color: note.color, start, end });
+        boundaries.add(start);
+        boundaries.add(end);
+      }
+    }
+  }
+
   const sortedPoints = Array.from(boundaries).sort((a, b) => a - b);
   const tokens: ParagraphToken[] = [];
 
@@ -82,6 +103,16 @@ export function segmentParagraph(
       }
     }
 
+    let userNoteId: string | undefined;
+    let userNoteColor: HighlightColor | undefined;
+    for (const n of validNotes) {
+      if (n.start <= start && end <= n.end) {
+        userNoteId = n.id;
+        userNoteColor = n.color;
+        break;
+      }
+    }
+
     tokens.push({
       text: text.slice(start, end),
       start,
@@ -89,6 +120,8 @@ export function segmentParagraph(
       bold,
       italic,
       annotationId,
+      userNoteId,
+      userNoteColor,
     });
   }
 
