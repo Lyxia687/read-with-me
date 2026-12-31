@@ -308,6 +308,16 @@ export async function getChapter(bookId: string, chapterId: string): Promise<Rwm
   return record?.chapter ?? null;
 }
 
+export async function listChaptersForBook(bookId: string): Promise<RwmChapter[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_CHAPTERS, 'readonly');
+  const index = tx.objectStore(STORE_CHAPTERS).index('by_bookId');
+  const records = await requestToPromise(
+    index.getAll(IDBKeyRange.only(bookId)) as IDBRequest<StoredChapterRecord[]>,
+  );
+  return records.map((rec) => rec.chapter);
+}
+
 export async function getGuidebook(bookId: string): Promise<RwmGuidebook | null> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_BOOKS, 'readonly');
