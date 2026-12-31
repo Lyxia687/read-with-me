@@ -212,8 +212,11 @@ export function resolveSelectionInReader(
 function shouldDockToBottom(explicitDocked?: boolean): boolean {
   if (typeof explicitDocked === 'boolean') return explicitDocked;
   if (isAndroidNativePlatform()) return true;
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(pointer: coarse)').matches;
+  if (typeof window !== 'undefined') {
+    if (window.innerWidth > 0 && window.innerWidth <= 520) return true;
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(pointer: coarse)').matches;
+    }
   }
   return false;
 }
