@@ -1,6 +1,8 @@
 import type {
   AnchorDetail,
+  BookReadingStats,
   DogEarBookmark,
+  HighlightColor,
   ParsedRwmPackage,
   ReaderSettings,
   ReadingProgress,
@@ -8,10 +10,11 @@ import type {
   RwmGuidebook,
   RwmManifest,
   StoredBookSummary,
+  UserNote,
 } from '../types/rwm';
 
 const DB_NAME = 'read-with-me-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORE_BOOKS = 'books';
 const STORE_CHAPTERS = 'chapters';
@@ -19,6 +22,8 @@ const STORE_ASSETS = 'assets';
 const STORE_PROGRESS = 'progress';
 const STORE_BOOKMARKS = 'bookmarks';
 const STORE_SETTINGS = 'settings';
+const STORE_NOTES = 'user_notes';
+const STORE_READING_STATS = 'reading_stats';
 
 const SETTINGS_RECORD_ID = 'reader-settings';
 
@@ -108,6 +113,15 @@ function openDatabase(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
         db.createObjectStore(STORE_SETTINGS, { keyPath: 'id' });
+      }
+
+      if (!db.objectStoreNames.contains(STORE_NOTES)) {
+        const noteStore = db.createObjectStore(STORE_NOTES, { keyPath: 'id' });
+        noteStore.createIndex('by_bookId', 'bookId', { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains(STORE_READING_STATS)) {
+        db.createObjectStore(STORE_READING_STATS, { keyPath: 'bookId' });
       }
     };
 
@@ -437,19 +451,124 @@ export async function toggleDogEar(input: ToggleDogEarInput): Promise<ToggleDogE
 export async function deleteBook(bookId: string): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORE_BOOKS, STORE_CHAPTERS, STORE_ASSETS, STORE_PROGRESS, STORE_BOOKMARKS],
+    [
+      STORE_BOOKS,
+      STORE_CHAPTERS,
+      STORE_ASSETS,
+      STORE_PROGRESS,
+      STORE_BOOKMARKS,
+      STORE_NOTES,
+      STORE_READING_STATS,
+    ],
     'readwrite',
   );
 
   tx.objectStore(STORE_BOOKS).delete(bookId);
   tx.objectStore(STORE_PROGRESS).delete(bookId);
+  tx.objectStore(STORE_READING_STATS).delete(bookId);
 
   deleteByBookIdFromStore(tx.objectStore(STORE_CHAPTERS), bookId);
   deleteByBookIdFromStore(tx.objectStore(STORE_ASSETS), bookId);
   deleteByBookIdFromStore(tx.objectStore(STORE_BOOKMARKS), bookId);
+  deleteByBookIdFromStore(tx.objectStore(STORE_NOTES), bookId);
 
   await transactionDone(tx);
   revokeCachedUrlsForBook(bookId);
+}
+
+export interface SaveUserNoteInput {
+  id?: string;
+  bookId: string;
+  chapterId: string;
+  chapterTitle: string;
+  blockId: string;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  color: HighlightColor;
+  note?: string;
+  createdAt?: number;
+}
+
+export async function listUserNotes(bookId: string): Promise<UserNote[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NOTES, 'readonly');
+  const index = tx.objectStore(STORE_NOTES).index('by_bookId');
+  const list = await requestToPromise(
+    index.getAll(IDBKeyRange.only(bookId)) as IDBRequest<UserNote[]>,
+  );
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveUserNote(input: SaveUserNoteInput): Promise<UserNote> {
+  const db = await openDatabase();
+  const now = Date.now();
+  const record: UserNote = {
+    id: input.id || `note-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    bookId: input.bookId,
+    chapterId: input.chapterId,
+    chapterTitle: input.chapterTitle,
+    blockId: input.blockId,
+    startOffset: Math.max(0, Math.trunc(input.startOffset)),
+    endOffset: Math.max(0, Math.trunc(input.endOffset)),
+    quote: input.quote.trim(),
+    color: input.color,
+    note: input.note?.trim() || undefined,
+    createdAt: input.createdAt ?? now,
+    updatedAt: now,
+  };
+  const tx = db.transaction(STORE_NOTES, 'readwrite');
+  tx.objectStore(STORE_NOTES).put(record);
+  await transactionDone(tx);
+  return record;
+}
+
+export async function deleteUserNote(noteId: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NOTES, 'readwrite');
+  tx.objectStore(STORE_NOTES).delete(noteId);
+  await transactionDone(tx);
+}
+
+export async function getReadingStats(bookId: string): Promise<BookReadingStats | null> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_READING_STATS, 'readonly');
+  const rec = await requestToPromise(
+    tx.objectStore(STORE_READING_STATS).get(bookId) as IDBRequest<BookReadingStats | undefined>,
+  );
+  return rec ?? null;
+}
+
+export async function recordReadingSeconds(
+  bookId: string,
+  deltaSeconds: number,
+  dateKey?: string,
+): Promise<BookReadingStats> {
+  const safeDelta = Math.max(0, Math.round(deltaSeconds));
+  const today =
+    dateKey ||
+    (() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    })();
+
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_READING_STATS, 'readwrite');
+  const store = tx.objectStore(STORE_READING_STATS);
+  const existing = await requestToPromise(
+    store.get(bookId) as IDBRequest<BookReadingStats | undefined>,
+  );
+  const days = new Set(existing?.activeDays ?? []);
+  if (safeDelta > 0) days.add(today);
+  const updated: BookReadingStats = {
+    bookId,
+    totalSeconds: (existing?.totalSeconds ?? 0) + safeDelta,
+    lastSessionAt: Date.now(),
+    activeDays: Array.from(days).sort(),
+  };
+  store.put(updated);
+  await transactionDone(tx);
+  return updated;
 }
 
 export async function getSettings(): Promise<ReaderSettings> {

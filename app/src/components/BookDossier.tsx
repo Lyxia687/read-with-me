@@ -1,13 +1,15 @@
 import React from 'react';
 import { Bookmark, Compass, List, Trash2 } from 'lucide-react';
-import type { ReadingProgress, StoredBookSummary } from '../types/rwm';
+import type { BookReadingStats, ReadingProgress, StoredBookSummary } from '../types/rwm';
 import type { BookDossierMetrics } from '../lib/bookDossierStats';
 import { formatWordCount, getBookWordCount, getSpinePalette } from '../lib/spineGeometry';
+import { formatReadingDuration } from '../lib/notesExport';
 import type { OpenBookTrigger, ReadingPanel } from './BookshelfView';
 
 export interface BookDossierProps {
   book: StoredBookSummary;
   progress?: ReadingProgress;
+  readingStats?: BookReadingStats | null;
   bookmarkCount: number;
   metrics: BookDossierMetrics | null;
   progressPercent: number;
@@ -22,6 +24,7 @@ export interface BookDossierProps {
 
 export const BookDossier: React.FC<BookDossierProps> = ({
   book,
+  readingStats,
   bookmarkCount,
   metrics,
   progressPercent,
@@ -154,9 +157,15 @@ export const BookDossier: React.FC<BookDossierProps> = ({
 
       <div className="rwm-dossier-footer">
         <span>
-          {totalRecaps > 0
-            ? `含 ${totalRecaps} 张章末茶歇页 · 已离线缓存`
-            : '100% 离线缓存于本地书架'}
+          {readingStats && formatReadingDuration(readingStats.totalSeconds)
+            ? `已静读 ${formatReadingDuration(readingStats.totalSeconds)}${
+                readingStats.activeDays.length > 0
+                  ? ` · 陪伴 ${readingStats.activeDays.length} 天`
+                  : ''
+              }`
+            : totalRecaps > 0
+              ? `含 ${totalRecaps} 张章末茶歇页 · 已离线缓存`
+              : '100% 离线缓存于本地书架'}
         </span>
         <button
           type="button"

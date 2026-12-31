@@ -140,6 +140,30 @@ export interface ReaderSettings {
   bookOpenAnimation?: boolean;
 }
 
+export type HighlightColor = 'cinnabar' | 'amber' | 'jade' | 'ink';
+
+export interface UserNote {
+  id: string;
+  bookId: string;
+  chapterId: string;
+  chapterTitle: string;
+  blockId: string;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  color: HighlightColor;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BookReadingStats {
+  bookId: string;
+  totalSeconds: number;
+  lastSessionAt: number;
+  activeDays: string[];
+}
+
 export interface ParagraphToken {
   text: string;
   start: number;
@@ -147,6 +171,8 @@ export interface ParagraphToken {
   bold: boolean;
   italic: boolean;
   annotationId?: string;
+  userNoteId?: string;
+  userNoteColor?: HighlightColor;
 }
 
 export interface QuoteCardRequest {
