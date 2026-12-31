@@ -671,7 +671,7 @@ describe('ReaderView layouts & interactions', () => {
       });
       expect(topbar.classList.contains('is-hidden')).toBe(false);
 
-      // 2. Mobile touch hold on paragraph firing BOTH 520ms timer AND contextmenu must invoke onRequestQuoteCard ONLY ONCE
+      // 2. Paragraph long-press & contextmenu no longer hijack into QuoteCardModal (v1.3 free text selection)
       const paragraph = container.querySelector<HTMLElement>(
         '[data-block-id="p-1"]',
       )!;
@@ -685,9 +685,8 @@ describe('ReaderView layouts & interactions', () => {
         );
         vi.advanceTimersByTime(530);
       });
-      expect(onRequestQuoteCard).toHaveBeenCalledTimes(1);
+      expect(onRequestQuoteCard).not.toHaveBeenCalled();
 
-      // OS fires contextmenu 30ms after long-press threshold
       act(() => {
         vi.advanceTimersByTime(30);
         paragraph.dispatchEvent(
@@ -699,7 +698,7 @@ describe('ReaderView layouts & interactions', () => {
           }),
         );
       });
-      expect(onRequestQuoteCard).toHaveBeenCalledTimes(1);
+      expect(onRequestQuoteCard).not.toHaveBeenCalled();
 
       // After suppression window expires without a synthesized click, tapping an annotation still opens its slip
       act(() => {
@@ -716,25 +715,9 @@ describe('ReaderView layouts & interactions', () => {
       );
       expect(slipEl).not.toBeNull();
 
-      // 3. TuckedSlip long-press tolerates <= 10px finger jitter and deduplicates contextmenu
+      // 3. TuckedSlip no longer hijacks long-press/contextmenu; dedicated Quote button triggers QuoteCardModal
       act(() => {
         vi.advanceTimersByTime(800);
-        slipEl!.dispatchEvent(
-          new MouseEvent('pointerdown', {
-            bubbles: true,
-            clientX: 150,
-            clientY: 150,
-          }),
-        );
-        // 6px jitter (< 10px slop) must NOT cancel long-press
-        slipEl!.dispatchEvent(
-          new MouseEvent('pointermove', {
-            bubbles: true,
-            clientX: 156,
-            clientY: 154,
-          }),
-        );
-        vi.advanceTimersByTime(530);
         slipEl!.dispatchEvent(
           new MouseEvent('contextmenu', {
             bubbles: true,
@@ -744,7 +727,11 @@ describe('ReaderView layouts & interactions', () => {
           }),
         );
       });
-      expect(onRequestQuoteCard).toHaveBeenCalledTimes(2);
+      expect(onRequestQuoteCard).not.toHaveBeenCalled();
+
+      const quoteBtn = slipEl!.querySelector<HTMLButtonElement>('[aria-label="生成摘录卡片"]')!;
+      act(() => quoteBtn.click());
+      expect(onRequestQuoteCard).toHaveBeenCalledTimes(1);
     } finally {
       act(() => {
         root.unmount();

@@ -28,6 +28,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   lineHeight: 'relaxed',
   spreadMode: 'auto',
   pageAnimation: 'curl',
+  bookOpenAnimation: true,
 };
 
 interface StoredBookRecord extends StoredBookSummary {

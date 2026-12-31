@@ -20,6 +20,7 @@ import {
   List,
   Minus,
   Plus,
+  AudioLines,
 } from 'lucide-react';
 import type {
   AnchorDetail,
@@ -47,6 +48,12 @@ import {
 import { anchorBox, captureScrollPoint, restoreScrollPoint, scrollRatio } from '../lib/scrollAnchor';
 import { TuckedSlip } from './TuckedSlip';
 import { ChapterRecapCard } from './ChapterRecapCard';
+import {
+  SelectionActionBar,
+  resolveSelectionInReader,
+  type ActiveTextSelection,
+} from './SelectionActionBar';
+import { copyPlainText, formatQuoteAndAnnotation } from '../lib/clipboard';
 import '../styles/book-themes.css';
 
 export type { QuoteCardRequest } from '../types/rwm';
@@ -87,6 +94,9 @@ export interface ReaderViewProps {
   onRequestQuoteCard: (req: QuoteCardRequest) => void;
   onBackToShelf: () => void;
   resolveAssetUrl?: (path: string) => Promise<string | null>;
+  soundActive?: boolean;
+  onOpenSoundscape?: () => void;
+  onPageTurnFoley?: () => void;
 }
 
 interface ViewportBox {
@@ -123,6 +133,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onRequestQuoteCard,
   onBackToShelf,
   resolveAssetUrl,
+  soundActive = false,
+  onOpenSoundscape,
+  onPageTurnFoley,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +162,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const chapterAnnotations = useMemo(
     () => chapter.blocks.flatMap(block => block.annotations ?? []), [chapter.blocks],
   );
+  const chapterAnnotationMap = useMemo(() => {
+    const map = new Map<string, RwmAnnotation>();
+    for (const ann of chapterAnnotations) {
+      map.set(ann.id, ann);
+    }
+    return map;
+  }, [chapterAnnotations]);
+  const [activeSelection, setActiveSelection] = useState<ActiveTextSelection | null>(null);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   // A newer edition may no longer contain every saved note.
   const [openSlipIds, setOpenSlipIds] = useState(() => {
     const available = new Set(chapterAnnotations.map(ann => ann.id));
@@ -185,9 +208,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredAtRef = useRef<number>(0);
 
   const triggerCurlAnimation = useCallback((dir: 'next' | 'prev' | null) => {
     const el = pageClipRef.current;
@@ -561,8 +581,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
       setSpreadIndex(clamped);
       reportPosition(fallbackRatioRef.current);
+      if (direction) {
+        onPageTurnFoley?.();
+      }
     },
-    [blockOffsets, metrics, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
+    [blockOffsets, metrics, onPageTurnFoley, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
   );
 
   const goPrevSpread = useCallback(() => {
@@ -723,93 +746,122 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     [book.manifest.author, book.manifest.title, chapter.title, onRequestQuoteCard],
   );
 
-  const emitBlockQuoteCard = useCallback(
-    (blk: RwmBlock) => {
-      const text = blk.text.trim();
-      if (!text) return;
-      onRequestQuoteCard({
-        bookTitle: book.manifest.title,
-        author: book.manifest.author,
-        chapterTitle: chapter.title,
-        quote: text,
-      });
-    },
-    [book.manifest.author, book.manifest.title, chapter.title, onRequestQuoteCard],
-  );
-
-  // Paragraph / block long-press detection for parchment quote card
-  const clearBlockLongPress = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+  const showToast = useCallback((message: string) => {
+    setCopyToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
     }
-    longPressOriginRef.current = null;
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setCopyToast(null);
+    }, 1600);
   }, []);
 
   useEffect(() => {
-    return () => clearBlockLongPress();
-  }, [clearBlockLongPress]);
-
-  const triggerDedupedQuoteAction = useCallback((action: () => void) => {
-    const now = Date.now();
-    if (now - longPressFiredAtRef.current < 650) {
-      return;
-    }
-    longPressFiredAtRef.current = now;
-    action();
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
-  const startBlockLongPress = useCallback(
-    (
-      e: React.PointerEvent<HTMLElement>,
-      blk: RwmBlock,
-      annMap?: Map<string, RwmAnnotation>,
-    ) => {
-      clearBlockLongPress();
-      const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('[data-slip-id]')) return;
-      const annSpan = targetEl?.closest<HTMLElement>('[data-annotation-id]');
-      const annId = annSpan?.dataset.annotationId;
-      const matchedAnn = annId && annMap ? annMap.get(annId) : undefined;
+  const clearTextSelection = useCallback(() => {
+    setActiveSelection(null);
+    try {
+      window.getSelection?.()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear failures
+    }
+  }, []);
 
-      longPressOriginRef.current = { x: e.clientX, y: e.clientY };
-      longPressTimerRef.current = window.setTimeout(() => {
-        longPressTimerRef.current = null;
-        longPressOriginRef.current = null;
-        armClickSuppression(400);
-        triggerDedupedQuoteAction(() => {
-          if (matchedAnn) {
-            emitAnnotationQuoteCard(matchedAnn);
-          } else {
-            emitBlockQuoteCard(blk);
-          }
-        });
-      }, 520);
+  // Track free text selection inside the reading body (debounced ~120ms)
+  useEffect(() => {
+    let timer: number | null = null;
+    const syncSelection = () => {
+      const resolved = resolveSelectionInReader(
+        window.getSelection?.() ?? null,
+        trackRef.current,
+        chapterAnnotationMap,
+      );
+      setActiveSelection(resolved);
+    };
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        syncSelection();
+      }, 120);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [chapterAnnotationMap]);
+
+  const handleCopySelectedText = useCallback(() => {
+    if (!activeSelection) return;
+    const snippet = activeSelection.text;
+    clearTextSelection();
+    void copyPlainText(snippet).then((ok) => {
+      showToast(ok ? '已复制' : '复制失败，请重试');
+    });
+  }, [activeSelection, clearTextSelection, showToast]);
+
+  const handleCopySelectedWithNote = useCallback(() => {
+    if (!activeSelection?.annotation) return;
+    const ann = activeSelection.annotation;
+    const formatted = formatQuoteAndAnnotation(
+      activeSelection.text,
+      ann,
+      openLayer2Ids.has(ann.id),
+    );
+    clearTextSelection();
+    void copyPlainText(formatted).then((ok) => {
+      showToast(ok ? '已复制原文与解读' : '复制失败，请重试');
+    });
+  }, [activeSelection, clearTextSelection, openLayer2Ids, showToast]);
+
+  const handleCreateSelectedQuoteCard = useCallback(() => {
+    if (!activeSelection) return;
+    const snippet = activeSelection.text;
+    const ann = activeSelection.annotation;
+    clearTextSelection();
+    onRequestQuoteCard({
+      bookTitle: book.manifest.title,
+      author: book.manifest.author,
+      chapterTitle: chapter.title,
+      quote: snippet,
+      commentary: ann?.layer1,
+      commentaryTitle: ann?.layer1Title,
+    });
+  }, [
+    activeSelection,
+    book.manifest.author,
+    book.manifest.title,
+    chapter.title,
+    clearTextSelection,
+    onRequestQuoteCard,
+  ]);
+
+  const handleCopySlipNote = useCallback(
+    (ann: RwmAnnotation) => {
+      const formatted = formatQuoteAndAnnotation(
+        ann.exactQuote,
+        ann,
+        openLayer2Ids.has(ann.id),
+      );
+      void copyPlainText(formatted).then((ok) => {
+        showToast(ok ? '已复制原文与解读' : '复制失败，请重试');
+      });
     },
-    [
-      armClickSuppression,
-      clearBlockLongPress,
-      emitAnnotationQuoteCard,
-      emitBlockQuoteCard,
-      triggerDedupedQuoteAction,
-    ],
+    [openLayer2Ids, showToast],
   );
 
-  const moveBlockLongPress = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      if (!longPressOriginRef.current) return;
-      const dx = Math.abs(e.clientX - longPressOriginRef.current.x);
-      const dy = Math.abs(e.clientY - longPressOriginRef.current.y);
-      if (dx > 10 || dy > 10) {
-        clearBlockLongPress();
-      }
-    },
-    [clearBlockLongPress],
-  );
-
-  // Horizontal touch swipe for page turning
+  // Horizontal touch swipe for page turning (disabled while user has an active selection)
   const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) {
+    const selectedText = window.getSelection?.()?.toString().trim();
+    if (e.touches.length !== 1 || (selectedText && selectedText.length > 0)) {
       touchStartRef.current = null;
       return;
     }
@@ -824,6 +876,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (!touchStartRef.current || e.changedTouches.length === 0) return;
       const start = touchStartRef.current;
       touchStartRef.current = null;
+      const selectedText = window.getSelection?.()?.toString().trim();
+      if (selectedText && selectedText.length > 0) return;
       const endTouch = e.changedTouches[0];
       const dx = endTouch.clientX - start.x;
       const dy = endTouch.clientY - start.y;
@@ -848,7 +902,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       }
 
       const selection = window.getSelection?.()?.toString().trim();
-      if (selection && selection.length > 0) {
+      if (activeSelection || (selection && selection.length > 0)) {
+        clearTextSelection();
         return;
       }
 
@@ -868,7 +923,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         setChromeOpen((open) => !open);
       }
     },
-    [continuous, consumeClickSuppression, goNextSpread, goPrevSpread, viewport.viewportWidth],
+    [activeSelection, clearTextSelection, continuous, consumeClickSuppression, goNextSpread, goPrevSpread, viewport.viewportWidth],
   );
 
   const hasTitleHeading = chapter.blocks[0]?.type === 'heading' &&
@@ -926,6 +981,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
 
         <div className="rwm-chrome-actions">
+          {onOpenSoundscape && (
+            <button
+              type="button"
+              className={`rwm-chrome-btn ${soundActive ? 'is-active' : ''}`}
+              onClick={onOpenSoundscape}
+              aria-label="离线音景"
+            >
+              <AudioLines size={16} />
+              <span>音景</span>
+            </button>
+          )}
+
           {chapterAnnotations.length > 0 && (
             <button
               type="button"
@@ -967,7 +1034,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         onClick={handleSurfaceClick}
         onTouchStart={continuous ? undefined : handleTouchStart}
         onTouchEnd={continuous ? undefined : handleTouchEnd}
-        onTouchCancel={() => { touchStartRef.current = null; clearBlockLongPress(); }}
+        onTouchCancel={() => { touchStartRef.current = null; }}
       >
         <div className="rwm-running-header">
           <button type="button" className="rwm-running-menu" aria-label="阅读菜单"
@@ -1129,6 +1196,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                         onToggleLayer2={() => handleToggleLayer2(ann)}
                         onClose={() => handleToggleAnnotation(ann)}
                         onRequestQuoteCard={emitAnnotationQuoteCard}
+                        onCopyNote={handleCopySlipNote}
                       />,
                     );
                   }
@@ -1140,18 +1208,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     data-block-id={block.id}
                     data-attribution={isEpigraph && /^\s*——/.test(block.text) || undefined}
                     className={isEpigraph ? 'rwm-book-epigraph' : 'rwm-book-paragraph'}
-                    onPointerDown={(e) => startBlockLongPress(e, block, annMap)}
-                    onPointerMove={moveBlockLongPress}
-                    onPointerUp={clearBlockLongPress}
-                    onPointerCancel={clearBlockLongPress}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      clearBlockLongPress();
-                      const token = (e.target as HTMLElement).closest<HTMLElement>('[data-annotation-id]');
-                      const ann = annMap.get(token?.dataset.annotationId ?? '');
-                      triggerDedupedQuoteAction(() => ann ? emitAnnotationQuoteCard(ann) : emitBlockQuoteCard(block));
-                    }}
                   >
                     {pieces}
                     {isEpigraph && block.citation && (
@@ -1196,6 +1252,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
         <span ref={railRef} className="rwm-reading-rail" style={{ transform: `scaleX(${progress})` }} />
       </div>
+
+      {/* Free-selection action bar (Copy vs Copy+Note vs Quote Card) */}
+      <SelectionActionBar
+        selection={activeSelection}
+        onCopyText={handleCopySelectedText}
+        onCopyWithNote={activeSelection?.annotation ? handleCopySelectedWithNote : undefined}
+        onCreateQuoteCard={handleCreateSelectedQuoteCard}
+        onDismiss={clearTextSelection}
+      />
+
+      {copyToast && (
+        <div className="rwm-reader-toast" role="status" aria-live="polite">
+          {copyToast}
+        </div>
+      )}
 
       {/* Minimalist Bottom Bar (TOC/Bookmarks, Progress Slider, Paper Themes, Typography & Spread Mode) */}
       <footer
@@ -1379,6 +1450,32 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </button>
             ))}
           </div>}
+
+          {/* ASMR Book-Open Animation Toggle */}
+          <div className="rwm-setting-group" role="group" aria-label="抽书动效">
+            <button
+              type="button"
+              className={`rwm-seg-btn ${
+                settings.bookOpenAnimation !== false ? 'is-active' : ''
+              }`}
+              onClick={() =>
+                onUpdateSettings({ ...settings, bookOpenAnimation: true })
+              }
+            >
+              抽书开
+            </button>
+            <button
+              type="button"
+              className={`rwm-seg-btn ${
+                settings.bookOpenAnimation === false ? 'is-active' : ''
+              }`}
+              onClick={() =>
+                onUpdateSettings({ ...settings, bookOpenAnimation: false })
+              }
+            >
+              抽书关
+            </button>
+          </div>
         </div>
       </footer>
     </div>

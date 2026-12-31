@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { ChevronDown, ChevronUp, Quote, X, Feather } from 'lucide-react';
+import React from 'react';
+import { ChevronDown, ChevronUp, Copy, Quote, X, Feather } from 'lucide-react';
 import type { RwmAnnotation } from '../types/rwm';
 
 export interface TuckedSlipProps {
@@ -8,11 +8,8 @@ export interface TuckedSlipProps {
   onToggleLayer2: (annotationId: string) => void;
   onClose: (annotationId: string) => void;
   onRequestQuoteCard: (annotation: RwmAnnotation) => void;
+  onCopyNote?: (annotation: RwmAnnotation) => void;
 }
-
-const LONG_PRESS_MS = 520;
-const LONG_PRESS_SLOP_PX = 10;
-const LONG_PRESS_DEDUPE_MS = 650;
 
 export const TuckedSlip: React.FC<TuckedSlipProps> = ({
   annotation,
@@ -20,57 +17,11 @@ export const TuckedSlip: React.FC<TuckedSlipProps> = ({
   onToggleLayer2,
   onClose,
   onRequestQuoteCard,
+  onCopyNote,
 }) => {
-  const longPressTimerRef = useRef<number | null>(null);
-  const pointerOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredAtRef = useRef<number>(0);
-
-  const clearLongPress = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    pointerOriginRef.current = null;
-  };
-
-  const triggerDedupedQuoteCard = () => {
-    const now = Date.now();
-    if (now - longPressFiredAtRef.current < LONG_PRESS_DEDUPE_MS) {
-      return;
-    }
-    longPressFiredAtRef.current = now;
-    onRequestQuoteCard(annotation);
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    clearLongPress();
-    pointerOriginRef.current = { x: e.clientX, y: e.clientY };
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTimerRef.current = null;
-      pointerOriginRef.current = null;
-      triggerDedupedQuoteCard();
-    }, LONG_PRESS_MS);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (!pointerOriginRef.current) return;
-    const dx = Math.abs(e.clientX - pointerOriginRef.current.x);
-    const dy = Math.abs(e.clientY - pointerOriginRef.current.y);
-    if (dx > LONG_PRESS_SLOP_PX || dy > LONG_PRESS_SLOP_PX) {
-      clearLongPress();
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-      }
-    };
-  }, []);
-
-  const title = annotation.layer1Title.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '') || '伴读夹笺';
+  const title =
+    annotation.layer1Title.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '') ||
+    '伴读夹笺';
 
   return (
     <aside
@@ -78,20 +29,27 @@ export const TuckedSlip: React.FC<TuckedSlipProps> = ({
       data-slip-id={annotation.id}
       data-source-offset={annotation.startOffset}
       onClick={(e) => e.stopPropagation()}
-      onPointerDown={handlePointerDown}
-      onPointerUp={clearLongPress}
-      onPointerCancel={clearLongPress}
-      onPointerMove={handlePointerMove}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        clearLongPress();
-        triggerDedupedQuoteCard();
-      }}
     >
       <div className="rwm-slip-header">
-        <span className="rwm-slip-title"><Feather size={16} />{title}</span>
+        <span className="rwm-slip-title">
+          <Feather size={16} />
+          {title}
+        </span>
         <div className="rwm-slip-actions">
+          {onCopyNote && (
+            <button
+              type="button"
+              className="rwm-slip-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopyNote(annotation);
+              }}
+              aria-label="复制解读"
+              title="复制原文与解读"
+            >
+              <Copy size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="rwm-slip-btn"
@@ -100,6 +58,7 @@ export const TuckedSlip: React.FC<TuckedSlipProps> = ({
               onRequestQuoteCard(annotation);
             }}
             aria-label="生成摘录卡片"
+            title="制作书摘卡"
           >
             <Quote size={16} />
           </button>
@@ -130,7 +89,9 @@ export const TuckedSlip: React.FC<TuckedSlipProps> = ({
             }}
             aria-expanded={isLayer2Open}
           >
-            <span>{isLayer2Open ? '收起延伸' : annotation.layer2Label || '展开深读'}</span>
+            <span>
+              {isLayer2Open ? '收起延伸' : annotation.layer2Label || '展开深读'}
+            </span>
             {isLayer2Open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
           </button>
 

@@ -137,6 +137,7 @@ export interface ReaderSettings {
   lineHeight: 'normal' | 'relaxed';
   spreadMode: 'auto' | 'dual' | 'single' | 'scroll';
   pageAnimation: 'curl' | 'slide' | 'none';
+  bookOpenAnimation?: boolean;
 }
 
 export interface ParagraphToken {

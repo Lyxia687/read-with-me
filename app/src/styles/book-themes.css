@@ -798,3 +798,121 @@
     transform: translateY(0) scaleY(1);
   }
 }
+
+/* ====== v1.3 Free Text Selection, Apple Selection Bar & Copy Toast ====== */
+.rwm-book-paragraph,
+.rwm-book-epigraph,
+.rwm-chapter-title,
+.rwm-slip-layer1,
+.rwm-slip-layer2-body {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.rwm-book-paragraph::selection,
+.rwm-book-paragraph *::selection,
+.rwm-book-epigraph::selection,
+.rwm-book-epigraph *::selection,
+.rwm-slip-layer1::selection,
+.rwm-slip-layer2-body::selection {
+  background: var(--accent-highlight-active);
+  color: inherit;
+}
+
+.rwm-selection-bar {
+  position: fixed;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: rgba(20, 36, 32, 0.92);
+  color: #f8f6f0;
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 32px -8px rgba(10, 22, 19, 0.42);
+  user-select: none;
+  -webkit-user-select: none;
+  animation: rwmScaleIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rwm-reader-root[data-rwm-theme="night"] .rwm-selection-bar {
+  background: rgba(236, 244, 241, 0.94);
+  color: #132520;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.56);
+}
+
+.rwm-selection-bar.is-floating {
+  transform: translateX(-50%);
+}
+
+.rwm-selection-bar.is-docked {
+  left: 50%;
+  bottom: max(22px, calc(env(safe-area-inset-bottom) + 16px));
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+}
+
+.rwm-selection-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 150ms ease;
+}
+
+.rwm-selection-btn:hover,
+.rwm-selection-btn:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.rwm-reader-root[data-rwm-theme="night"] .rwm-selection-btn:hover,
+.rwm-reader-root[data-rwm-theme="night"] .rwm-selection-btn:active {
+  background: rgba(19, 37, 32, 0.1);
+}
+
+.rwm-selection-btn.is-icon-only {
+  padding: 6px 8px;
+}
+
+.rwm-selection-divider {
+  width: 1px;
+  height: 14px;
+  background: currentColor;
+  opacity: 0.2;
+}
+
+.rwm-reader-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(68px, calc(env(safe-area-inset-bottom) + 56px));
+  transform: translateX(-50%);
+  z-index: 125;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(20, 36, 32, 0.88);
+  color: #f8f6f0;
+  font-size: 12.5px;
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 24px -6px rgba(10, 22, 19, 0.34);
+  pointer-events: none;
+  animation: rwmFadeIn 180ms ease;
+}
+
+.rwm-reader-root[data-rwm-theme="night"] .rwm-reader-toast {
+  background: rgba(236, 244, 241, 0.92);
+  color: #132520;
+}
+

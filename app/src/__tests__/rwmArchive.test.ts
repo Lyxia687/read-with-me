@@ -223,6 +223,7 @@ describe('rwmArchive & db', () => {
       lineHeight: 'relaxed',
       spreadMode: 'auto',
       pageAnimation: 'curl',
+      bookOpenAnimation: true,
     });
 
     await saveSettings({
