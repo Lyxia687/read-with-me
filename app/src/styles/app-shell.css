@@ -923,3 +923,289 @@ svg.lucide { flex: none; stroke-width: 1.7; }
     transform: scale(1) translateY(0);
   }
 }
+
+/* ====== v1.3 Apple Control-Center Liquid Glass Soundscape Sheet ====== */
+.rwm-sound-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(14, 24, 21, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 14px 12px max(14px, env(safe-area-inset-bottom));
+  animation: rwmFadeIn 260ms ease;
+}
+
+.rwm-sound-sheet {
+  width: min(440px, 100%);
+  border-radius: 30px;
+  padding: 20px 18px 20px;
+  background: rgba(252, 250, 245, 0.88);
+  backdrop-filter: blur(32px) saturate(160%);
+  -webkit-backdrop-filter: blur(32px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  box-shadow:
+    0 28px 60px -14px rgba(16, 28, 24, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: var(--text-ink);
+  animation: rwmSoundRise 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rwm-app-shell[data-rwm-theme="xuan"] .rwm-sound-sheet {
+  background: rgba(248, 251, 255, 0.9);
+  border-color: rgba(255, 255, 255, 0.9);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-sound-sheet {
+  background: rgba(22, 36, 42, 0.9);
+  border-color: rgba(223, 239, 234, 0.14);
+  box-shadow:
+    0 28px 64px -10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@keyframes rwmSoundRise {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.rwm-sound-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.rwm-sound-title {
+  margin: 0;
+  font-family: var(--rwm-font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-ink);
+}
+
+.rwm-sound-sub {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rwm-sound-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rwm-sound-master-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--text-ink);
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 220ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-sound-master-btn {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.rwm-sound-master-btn.is-playing {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-color: transparent;
+}
+
+.rwm-sound-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.56);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-sound-close-btn {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.rwm-sound-presets {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 14px;
+  scrollbar-width: none;
+}
+.rwm-sound-presets::-webkit-scrollbar { display: none; }
+
+.rwm-sound-preset-chip {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.68);
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: all 200ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-sound-preset-chip {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.rwm-sound-preset-chip.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-color: transparent;
+}
+
+.rwm-pillar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 11px;
+}
+
+.rwm-pillar-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.rwm-pillar-bar {
+  position: relative;
+  width: 100%;
+  height: 92px;
+  border-radius: 18px;
+  background: rgba(22, 36, 32, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 3px rgba(20, 34, 30, 0.07);
+  overflow: hidden;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-pillar-bar {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.rwm-pillar-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, var(--accent-strong) 0%, var(--btn-primary-bg) 100%);
+  transition: height 140ms ease, opacity 220ms ease;
+  pointer-events: none;
+}
+
+.rwm-pillar-bar.is-paused .rwm-pillar-fill {
+  opacity: 0.42;
+}
+
+.rwm-pillar-icon {
+  position: absolute;
+  bottom: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text-secondary);
+  z-index: 2;
+  pointer-events: none;
+  transition: color 200ms ease;
+}
+
+.rwm-pillar-bar.is-on .rwm-pillar-icon {
+  color: var(--btn-primary-fg);
+}
+
+.rwm-pillar-name {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rwm-sound-footer {
+  margin-top: 15px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.rwm-foley-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  transition: all 200ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-foley-toggle {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.rwm-foley-toggle.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: var(--border-strong);
+}
+
+.rwm-sleep-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rwm-sleep-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.rwm-timer-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-timer-pill {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.rwm-timer-pill.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-color: transparent;
+}
+
