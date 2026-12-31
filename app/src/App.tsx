@@ -27,11 +27,26 @@ import {
 } from './lib/db';
 import { MAX_IMPORT_BYTES, parseRwmArchive } from './lib/rwmArchive';
 import { initNativeImportBridge, registerHardwareBackHandler, setReadingFullscreen, syncSystemBarStyle } from './lib/nativeBridge';
-import { BookshelfView, type BookshelfNotice, type ReadingPanel } from './components/BookshelfView';
+import {
+  BookshelfView,
+  computeBookReadingStats,
+  type BookshelfNotice,
+  type OpenBookTrigger,
+  type ReadingPanel,
+} from './components/BookshelfView';
 import { ReaderView } from './components/ReaderView';
 import { GuidebookDrawer } from './components/GuidebookDrawer';
 import { TocBookmarkDrawer } from './components/TocBookmarkDrawer';
 import { QuoteCardModal } from './components/QuoteCardModal';
+import { SoundscapeSheet } from './components/SoundscapeSheet';
+import {
+  BookOpenTransition,
+  type BookOpenTransitionRequest,
+} from './components/BookOpenTransition';
+import { soundscapeEngine } from './lib/soundscape';
+import { getSpinePalette } from './lib/spineGeometry';
+import { clearDossierCache } from './lib/bookDossierStats';
+import type { SpineOpenMeta } from './components/BookSpineShelf';
 import './styles/book-themes.css';
 import './styles/app-shell.css';
 
@@ -109,11 +124,20 @@ export const App: React.FC<AppProps> = ({
     return () => setReadingFullscreen(false);
   }, [isReading]);
 
-  // Drawers & Modals
+  // Drawers, Soundscape & ASMR Transition
   const [tocTab, setTocTab] = useState<'toc' | 'bookmarks'>('toc');
   const [tocOpen, setTocOpen] = useState(false);
   const [guidebookOpen, setGuidebookOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<QuoteCardRequest | null>(null);
+  const [soundscapeOpen, setSoundscapeOpen] = useState(false);
+  const [soundActive, setSoundActive] = useState(() => soundscapeEngine.getState().masterActive);
+  const [transitionReq, setTransitionReq] = useState<BookOpenTransitionRequest | null>(null);
+  const pendingBackRef = useRef(false);
+
+  useEffect(() => {
+    setSoundActive(soundscapeEngine.getState().masterActive);
+    return soundscapeEngine.subscribe((st) => setSoundActive(st.masterActive));
+  }, []);
 
   const openSeqRef = useRef(0);
   const activeBookRef = useRef<StoredBookSummary | null>(null);
@@ -160,7 +184,13 @@ export const App: React.FC<AppProps> = ({
     setNotice({ type: 'error', message: '无法读写本地书架，请检查存储空间后重试。' });
   }, []);
 
-  const openBook = useCallback(async (book: StoredBookSummary, panel?: ReadingPanel) => {
+  const openBook = useCallback(
+    async (
+      book: StoredBookSummary,
+      panel?: ReadingPanel,
+      trigger?: OpenBookTrigger,
+      transitionMeta?: Partial<SpineOpenMeta>,
+    ) => {
     const seq = ++openSeqRef.current;
     const orderedChapters = [...(book.manifest.chapters ?? [])].sort(
       (a, b) => a.order - b.order,
@@ -171,6 +201,27 @@ export const App: React.FC<AppProps> = ({
         message: `《${book.manifest.title}》缺少可阅读的章节内容。`,
       });
       return;
+    }
+
+    const resolvedTrigger: OpenBookTrigger = panel
+      ? 'shortcut'
+      : trigger ?? 'shortcut';
+    const allowAsmr =
+      settings.bookOpenAnimation !== false &&
+      (resolvedTrigger === 'spine' || resolvedTrigger === 'cover');
+
+    if (allowAsmr) {
+      const pal = getSpinePalette(book.bookId);
+      const stats = computeBookReadingStats(book, progressMap[book.bookId]);
+      pendingBackRef.current = false;
+      setTransitionReq({
+        mode: resolvedTrigger === 'spine' ? 'open-spine' : 'open-cover',
+        book,
+        leanDeg: transitionMeta?.leanDeg ?? 0,
+        coverGradient: transitionMeta?.coverGradient ?? pal.coverGradient,
+        isLightCover: transitionMeta?.isLightCover ?? pal.isLight,
+        progressPercent: stats.percent,
+      });
     }
 
     const [savedProgress, savedBookmarks, savedGuidebook] = await Promise.all([
@@ -231,7 +282,7 @@ export const App: React.FC<AppProps> = ({
     setGuidebookOpen(panel === 'guide' && Boolean(savedGuidebook?.sections.length));
     setQuoteRequest(null);
     setNotice(null);
-  }, [reportStorageError]);
+  }, [progressMap, reportStorageError, settings.bookOpenAnimation]);
 
   /**
    * Core raw-byte `.rwm` / `.rwm.zip` import pipeline.
@@ -418,6 +469,7 @@ export const App: React.FC<AppProps> = ({
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
       await deleteBook(bookId);
+      clearDossierCache(bookId);
       if (activeBookRef.current?.bookId === bookId) {
         setActiveBook(null);
         setActiveChapter(null);
@@ -474,7 +526,7 @@ export const App: React.FC<AppProps> = ({
     [activeBook],
   );
 
-  const handleBackToShelf = useCallback(() => {
+  const commitLeaveReader = useCallback(() => {
     openSeqRef.current += 1;
     setTocOpen(false);
     setGuidebookOpen(false);
@@ -484,6 +536,38 @@ export const App: React.FC<AppProps> = ({
     setActiveGuidebook(null);
     setActiveBookmarks([]);
   }, []);
+
+  const handleBackToShelf = useCallback(() => {
+    const leavingBook = activeBookRef.current;
+    const shouldAnimateClose =
+      settings.bookOpenAnimation !== false && Boolean(leavingBook);
+    const pal = leavingBook ? getSpinePalette(leavingBook.bookId) : null;
+    const stats = leavingBook
+      ? computeBookReadingStats(leavingBook, progressMap[leavingBook.bookId])
+      : null;
+
+    commitLeaveReader();
+
+    if (shouldAnimateClose && leavingBook && pal && stats) {
+      pendingBackRef.current = false;
+      setTransitionReq({
+        mode: 'close-cover',
+        book: leavingBook,
+        coverGradient: pal.coverGradient,
+        isLightCover: pal.isLight,
+        progressPercent: stats.percent,
+      });
+    }
+  }, [commitLeaveReader, progressMap, settings.bookOpenAnimation]);
+
+  const handleTransitionComplete = useCallback(() => {
+    const shouldLeave = pendingBackRef.current;
+    pendingBackRef.current = false;
+    setTransitionReq(null);
+    if (shouldLeave) {
+      commitLeaveReader();
+    }
+  }, [commitLeaveReader]);
 
   useEffect(() => {
     if (!activeBook || notice?.type !== 'error') return;
@@ -529,7 +613,14 @@ export const App: React.FC<AppProps> = ({
         <>
           <ReaderView
             key={JSON.stringify([activeBook.bookId, activeBook.importedAt, activeChapter.id, readerTarget.navigationId])}
-            overlayOpen={Boolean(tocOpen || guidebookOpen || quoteRequest || notice?.type === 'error')}
+            overlayOpen={Boolean(
+              tocOpen ||
+                guidebookOpen ||
+                quoteRequest ||
+                soundscapeOpen ||
+                transitionReq ||
+                notice?.type === 'error',
+            )}
             book={activeBook}
             chapter={activeChapter}
             chapterIndex={activeChapterIndex}
@@ -555,6 +646,9 @@ export const App: React.FC<AppProps> = ({
             onRequestQuoteCard={(req) => setQuoteRequest(req)}
             onBackToShelf={handleBackToShelf}
             resolveAssetUrl={resolveActiveAssetUrl}
+            soundActive={soundActive}
+            onOpenSoundscape={() => setSoundscapeOpen(true)}
+            onPageTurnFoley={() => soundscapeEngine.playPaperFoley('turn')}
           />
 
           {notice?.type === 'error' && (
@@ -609,14 +703,30 @@ export const App: React.FC<AppProps> = ({
           isBootstrapping={isBootstrapping}
           isImporting={isImporting}
           notice={notice}
+          soundActive={soundActive}
+          onOpenSoundscape={() => setSoundscapeOpen(true)}
           onDismissNotice={() => setNotice(null)}
-          onOpenBook={(book, panel) => void openBook(book, panel).catch(reportStorageError)}
+          onOpenBook={(book, panel, trigger, meta) =>
+            void openBook(book, panel, trigger, meta).catch(reportStorageError)
+          }
           onImportFile={(file) => void handleImportFile(file)}
           onDeleteBook={(id) => handleDeleteBook(id).catch(reportStorageError)}
           onRestorePreloaded={handleRestorePreloaded}
           onChangeTheme={handleChangeTheme}
         />
       )}
+
+      <SoundscapeSheet
+        isOpen={soundscapeOpen}
+        onClose={() => setSoundscapeOpen(false)}
+      />
+
+      <BookOpenTransition
+        request={transitionReq}
+        reducedMotion={settings.bookOpenAnimation === false}
+        onTriggerFoley={() => soundscapeEngine.playPaperFoley('pull')}
+        onComplete={handleTransitionComplete}
+      />
     </div>
   );
 };

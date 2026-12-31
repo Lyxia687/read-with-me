@@ -76,16 +76,19 @@ describe('BookshelfView, GuidebookDrawer, TocBookmarkDrawer & QuoteCardModal', (
       onOpenBook, onChangeTheme, onImportFile: vi.fn(), onDeleteBook: vi.fn(),
       onRestorePreloaded: vi.fn(),
     };
-    localStorage.removeItem('rwm-shelf-layout');
+    localStorage.removeItem('rwm-shelf-view');
     const mounted = mountComponent(React.createElement(BookshelfView, props));
     try {
+      // Open Dossier to access TOC / Bookmarks / Guidebook shortcuts
+      const detailTrigger = mounted.container.querySelector<HTMLButtonElement>('[data-detent-target="detail"]');
+      if (detailTrigger) act(() => detailTrigger.click());
       const links = mounted.container.querySelectorAll<HTMLButtonElement>('.rwm-shelf-links button');
       expect(links).toHaveLength(3);
       act(() => links.forEach(button => button.click()));
       expect(onOpenBook.mock.calls).toEqual([[book, 'toc'], [book, 'bookmarks'], [book, 'guide']]);
       act(() => mounted.container.querySelector<HTMLButtonElement>('.rwm-layout-button')!.click());
-      expect(mounted.container.querySelector('.rwm-book-grid')).not.toBeNull();
-      expect(localStorage.getItem('rwm-shelf-layout')).toBe('grid');
+      expect(mounted.container.querySelector('.rwm-book-list')).not.toBeNull();
+      expect(localStorage.getItem('rwm-shelf-view')).toBe('list');
       act(() => mounted.container.querySelector<HTMLButtonElement>('.dot-night')!.click());
       expect(onChangeTheme).toHaveBeenCalledWith('night');
       mounted.rerender(React.createElement(BookshelfView, {
@@ -94,7 +97,7 @@ describe('BookshelfView, GuidebookDrawer, TocBookmarkDrawer & QuoteCardModal', (
       expect(mounted.container.querySelectorAll('.rwm-shelf-links button')).toHaveLength(2);
     } finally {
       mounted.unmount();
-      localStorage.removeItem('rwm-shelf-layout');
+      localStorage.removeItem('rwm-shelf-view');
     }
   });
 
@@ -113,6 +116,7 @@ describe('BookshelfView, GuidebookDrawer, TocBookmarkDrawer & QuoteCardModal', (
     const onDeleteBook = vi.fn();
     const onRestorePreloaded = vi.fn();
 
+    localStorage.setItem('rwm-shelf-view', 'list');
     const mounted = mountComponent(
       React.createElement(BookshelfView, {
         books: [bookA, bookB],
@@ -142,13 +146,12 @@ describe('BookshelfView, GuidebookDrawer, TocBookmarkDrawer & QuoteCardModal', (
         '.rwm,.zip,application/zip,application/octet-stream',
       );
 
-      // Hero card chooses book-b (most recently read, progress = (5000 + 2500)/10000 = 75%)
-      const hero = mounted.container.querySelector<HTMLElement>('.rwm-hero-card');
+      // Hero editorial chooses book-b (most recently read, progress = (5000 + 2500)/10000 = 75%)
+      const hero = mounted.container.querySelector<HTMLElement>('.rwm-hero-editorial');
       expect(hero?.textContent).toContain('沉思录');
-      expect(hero?.textContent).toContain('全书进度 75%');
-      expect(hero?.textContent).toContain('2 枚书签');
+      expect(hero?.textContent).toContain('已读 75%');
 
-      // Artistic cloth-bound fallback cover rendered when no coverDataUrl
+      // Artistic cloth-bound fallback cover rendered in compact list view when no coverDataUrl
       expect(
         mounted.container.querySelector('[data-testid="cloth-cover-book-a"]'),
       ).not.toBeNull();

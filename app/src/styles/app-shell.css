@@ -1209,3 +1209,1165 @@ svg.lucide { flex: none; stroke-width: 1.7; }
   border-color: transparent;
 }
 
+/* ====== v1.3 Apple-Industrial 3-Detent Study, Floating Walnut Shelf, Dossier & ASMR ====== */
+.rwm-study-shell {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: hidden;
+  isolation: isolate;
+  background: var(--desk-bg);
+  color: var(--text-ink);
+}
+
+.rwm-study-shell.is-narrow {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.rwm-atmo-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--desk-bg);
+}
+
+.rwm-atmo-photo {
+  position: absolute;
+  inset: -20px 0 0 0;
+  width: 100%;
+  height: calc(100% + 28px);
+  object-fit: cover;
+  object-position: center 44%;
+  will-change: transform;
+  transition: filter 320ms ease, opacity 320ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="xuan"] .rwm-atmo-photo {
+  filter: saturate(0.75) hue-rotate(18deg) brightness(1.04);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-atmo-photo {
+  filter: brightness(0.26) contrast(1.12) saturate(0.65) hue-rotate(12deg);
+}
+
+.rwm-atmo-theme-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(246, 243, 236, 0.14) 0%, rgba(245, 242, 235, 0.36) 100%);
+}
+
+.rwm-app-shell[data-rwm-theme="xuan"] .rwm-atmo-theme-tint {
+  background: linear-gradient(180deg, rgba(242, 247, 253, 0.24) 0%, rgba(244, 248, 252, 0.45) 100%);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-atmo-theme-tint {
+  background: linear-gradient(180deg, rgba(14, 27, 34, 0.48) 0%, rgba(16, 29, 35, 0.72) 100%);
+}
+
+.rwm-atmo-dossier-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-paper);
+  opacity: 0;
+  transition: opacity 280ms ease;
+}
+
+/* Minimal Floating Topbar */
+.rwm-study-topbar {
+  position: relative;
+  z-index: 24;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: max(16px, env(safe-area-inset-top)) clamp(20px, 5vw, 44px) 10px;
+  transition: opacity 260ms ease;
+}
+
+.rwm-study-brand {
+  margin: 0;
+  font-family: var(--rwm-font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  color: var(--pine);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-study-brand {
+  color: var(--sky-ink);
+}
+
+.rwm-study-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rwm-glass-circle-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 254, 250, 0.58);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text-ink);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 14px rgba(18, 34, 30, 0.07);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-glass-circle-btn {
+  background: rgba(28, 46, 52, 0.68);
+  border-color: rgba(223, 239, 234, 0.16);
+  color: var(--text-ink);
+}
+
+.rwm-glass-circle-btn:hover {
+  transform: scale(1.04);
+}
+
+.rwm-glass-circle-btn:active {
+  transform: scale(0.95);
+}
+
+.rwm-glass-circle-btn.is-playing {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-color: transparent;
+}
+
+.rwm-sound-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-line);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rwm-glass-circle-btn.is-playing .rwm-sound-ring {
+  animation: rwmSoundPulse 2.4s ease-out infinite;
+}
+
+@keyframes rwmSoundPulse {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  100% { transform: scale(1.36); opacity: 0; }
+}
+
+.rwm-study-notice {
+  position: relative;
+  z-index: 35;
+  max-width: 680px;
+  margin: 6px clamp(18px, 5vw, 44px) 0;
+}
+
+.rwm-study-empty-wrap {
+  position: relative;
+  z-index: 12;
+  max-width: 560px;
+  margin: 54px auto 0;
+  padding: 0 20px;
+}
+
+/* ====== NARROW 3-DETENT STAGE ====== */
+.rwm-narrow-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.rwm-hero-editorial {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  pointer-events: auto;
+}
+
+.rwm-hero-editorial.is-narrow {
+  position: absolute;
+  top: max(96px, calc(env(safe-area-inset-top) + 74px));
+  left: 26px;
+  right: 26px;
+  z-index: 12;
+  touch-action: none;
+}
+
+.rwm-hero-editorial-title {
+  margin: 0 0 8px;
+  font-family: var(--rwm-font-serif);
+  font-size: clamp(28px, 7.6vw, 36px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.24;
+  color: var(--sky-ink);
+}
+
+.rwm-hero-editorial-title small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.rwm-hero-editorial-meta {
+  margin: 0 0 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rwm-meta-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.rwm-hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.rwm-apple-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 22px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.18);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  box-shadow: 0 12px 26px -8px rgba(16, 44, 38, 0.36);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+}
+
+.rwm-apple-cta:hover {
+  background: var(--btn-primary-hover);
+  transform: translateY(-1px);
+}
+
+.rwm-apple-cta:active {
+  transform: scale(0.97);
+}
+
+.rwm-hero-progress-badge {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(255, 254, 250, 0.54);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(12px);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-hero-progress-badge {
+  background: rgba(28, 46, 52, 0.62);
+  border-color: rgba(223, 239, 234, 0.14);
+}
+
+.rwm-subtle-detent-btn {
+  margin-top: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+  transition: color 180ms ease;
+}
+
+.rwm-subtle-detent-btn:hover {
+  color: var(--text-ink);
+}
+
+/* ====== APPLE GALLERY BOOK DOSSIER (PULL DOWN) ====== */
+.rwm-dossier-stage {
+  position: absolute;
+  inset: max(68px, calc(env(safe-area-inset-top) + 46px)) 0 84px 0;
+  z-index: 14;
+  overflow-y: auto;
+  padding: 8px 24px 20px;
+  scrollbar-width: none;
+}
+.rwm-dossier-stage::-webkit-scrollbar { display: none; }
+
+.rwm-dossier-card {
+  max-width: 440px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rwm-dossier-book-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 6px 0 22px;
+  perspective: 900px;
+}
+
+.rwm-dossier-hardcover {
+  position: relative;
+  width: 118px;
+  height: 166px;
+  border-radius: 3px 8px 8px 3px;
+  padding: 24px 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #f8f2e4;
+  box-shadow:
+    4px 3px 0 #f8f4ea,
+    5px 3px 0 #dad2c0,
+    7px 5px 0 #f2ede0,
+    8px 5px 0 #ccc2ae,
+    0 24px 36px -12px rgba(24, 20, 14, 0.28),
+    inset 11px 0 14px -8px rgba(0, 0, 0, 0.28),
+    inset 14px 0 0 -13px rgba(255, 255, 255, 0.32);
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rwm-dossier-hardcover.has-image {
+  padding: 0;
+  overflow: visible;
+}
+
+.rwm-dossier-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
+
+.rwm-dossier-hardcover.is-light-cloth {
+  color: #2c241b;
+}
+
+.rwm-dossier-book-btn:hover .rwm-dossier-hardcover {
+  transform: translateY(-4px) rotateY(-8deg);
+}
+
+.rwm-hc-rule {
+  width: 30px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.35;
+  margin-bottom: 12px;
+}
+
+.rwm-hc-title {
+  font-family: var(--rwm-font-serif);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.rwm-hc-author {
+  margin-top: auto;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  opacity: 0.7;
+  text-align: center;
+}
+
+.rwm-hc-ribbon {
+  position: absolute;
+  bottom: -14px;
+  left: 24px;
+  width: 9px;
+  height: 17px;
+  background: linear-gradient(180deg, #bf4a34 0%, #963423 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  box-shadow: 0 4px 8px rgba(150, 52, 35, 0.28);
+}
+
+.rwm-dossier-title {
+  margin: 0;
+  font-family: var(--rwm-font-serif);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: center;
+  color: var(--text-ink);
+}
+
+.rwm-dossier-meta {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.rwm-dossier-metrics {
+  width: 100%;
+  margin: 18px 0 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.rwm-metric-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rwm-metric-cell + .rwm-metric-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border-subtle);
+}
+
+.rwm-metric-cell strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-ink);
+}
+
+.rwm-metric-cell span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rwm-dossier-quote-card {
+  width: 100%;
+  background: var(--card-surface);
+  border-radius: 22px;
+  padding: 18px 18px 16px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 18px 40px -18px rgba(18, 32, 28, 0.14);
+}
+
+.rwm-dq-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 9px;
+}
+
+.rwm-dq-chapter {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwm-dq-text {
+  margin: 0 0 16px;
+  font-family: var(--rwm-font-serif);
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--text-ink);
+}
+
+.rwm-dq-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.rwm-hairline-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-paper);
+  color: var(--text-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+.rwm-hairline-pill:hover {
+  background: var(--desk-bg-accent);
+  border-color: var(--border-strong);
+}
+
+.rwm-dossier-footer {
+  width: 100%;
+  margin-top: 14px;
+  padding: 0 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.rwm-dossier-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--danger-fg);
+  font-size: 11.5px;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+
+/* ====== SLIDING 3-DETENT BOOKSHELF SHEET ====== */
+.rwm-shelf-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100dvh;
+  z-index: 20;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: linear-gradient(180deg, #f6f4ee 0%, #efece3 100%);
+  box-shadow:
+    0 -18px 44px -10px rgba(18, 28, 24, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  will-change: transform, border-radius;
+}
+
+.rwm-app-shell[data-rwm-theme="xuan"] .rwm-shelf-sheet {
+  background: linear-gradient(180deg, #f7faff 0%, #eef3fa 100%);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-shelf-sheet {
+  background: linear-gradient(180deg, #16252b 0%, #111d22 100%);
+  box-shadow:
+    0 -20px 48px -8px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.rwm-shelf-sheet.is-snapping {
+  transition:
+    transform 580ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rwm-sheet-handle-zone {
+  padding: 12px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+.rwm-sheet-handle-zone:active { cursor: grabbing; }
+
+.rwm-sheet-grab-bar {
+  width: 38px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-strong);
+}
+
+.rwm-sheet-peek-label {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-ink);
+  opacity: 0;
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity 280ms ease, max-height 280ms ease, margin-top 280ms ease;
+}
+
+.rwm-sheet-peek-label.is-visible {
+  opacity: 1;
+  max-height: 24px;
+  margin-top: 10px;
+}
+
+/* Liquid Glass Floating Mini Capsule (Full Bookshelf Detent) */
+.rwm-glass-mini-capsule {
+  margin: 0 20px;
+  border-radius: 18px;
+  background: rgba(255, 255, 253, 0.86);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 0 solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 12px 28px -10px rgba(24, 28, 24, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  overflow: hidden;
+  max-height: 0;
+  padding: 0 16px;
+  opacity: 0;
+  pointer-events: none;
+  transition: all 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-glass-mini-capsule {
+  background: rgba(29, 47, 54, 0.86);
+  border-color: rgba(223, 239, 234, 0.14);
+}
+
+.rwm-glass-mini-capsule.is-visible {
+  max-height: 76px;
+  margin-top: max(18px, env(safe-area-inset-top));
+  margin-bottom: 10px;
+  padding: 12px 16px 13px;
+  opacity: 1;
+  border-width: 1px;
+  pointer-events: auto;
+}
+
+.rwm-capsule-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-ink);
+}
+
+.rwm-capsule-row strong {
+  font-family: var(--rwm-font-serif);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwm-capsule-row span {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.rwm-capsule-track {
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.rwm-capsule-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent-strong);
+}
+
+.rwm-sheet-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 22px 8px;
+  flex: none;
+}
+
+.rwm-sheet-toolbar-left,
+.rwm-sheet-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rwm-sheet-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.rwm-sheet-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwm-sheet-detent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-sheet-detent-chip {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.rwm-sheet-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 18px max(44px, env(safe-area-inset-bottom));
+}
+
+/* ====== WIDE FOLDABLE / MATE X5 DUAL-COLUMN GALLERY ====== */
+.rwm-wide-gallery {
+  position: relative;
+  z-index: 12;
+  max-width: 1180px;
+  margin: 8px auto 0;
+  padding: 12px clamp(20px, 4vw, 44px) 44px;
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.rwm-wide-left {
+  position: sticky;
+  top: 24px;
+  padding: 20px 8px;
+}
+
+.rwm-wide-dossier-wrap {
+  background: rgba(255, 254, 250, 0.72);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  border-radius: 28px;
+  padding: 16px 20px 20px;
+  box-shadow: 0 22px 48px -18px rgba(18, 32, 28, 0.14);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-wide-dossier-wrap {
+  background: rgba(22, 37, 43, 0.82);
+  border-color: rgba(223, 239, 234, 0.12);
+}
+
+.rwm-wide-right {
+  border-radius: 30px;
+  padding: 18px 20px 28px;
+  background: rgba(246, 244, 238, 0.86);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 24px 54px -20px rgba(20, 28, 24, 0.16);
+}
+
+.rwm-app-shell[data-rwm-theme="xuan"] .rwm-wide-right {
+  background: rgba(247, 250, 255, 0.88);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-wide-right {
+  background: rgba(20, 34, 40, 0.84);
+  border-color: rgba(223, 239, 234, 0.12);
+}
+
+.rwm-wide-shelf-scroll {
+  padding-top: 8px;
+}
+
+/* ====== TACTILE VERTICAL SPINE BOOKSHELF & ZERO-CLIPPING GEOMETRY ====== */
+.rwm-spine-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  padding: 10px 2px 16px;
+}
+
+.rwm-spine-tier {
+  display: flex;
+  flex-direction: column;
+}
+
+.rwm-spine-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  padding: 14px 10px 0;
+  min-height: 184px;
+  position: relative;
+  z-index: 3;
+}
+
+.rwm-walnut-plank {
+  position: relative;
+  z-index: 2;
+  height: 11px;
+  border-radius: 2px 2px 4px 4px;
+  background: linear-gradient(180deg, #c9a780 0%, #b18a61 32%, #926b44 82%, #745130 100%);
+  box-shadow:
+    0 14px 20px -6px rgba(48, 34, 18, 0.26),
+    0 4px 8px -2px rgba(48, 34, 18, 0.15),
+    inset 0 1px 0 rgba(255, 245, 230, 0.44);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-walnut-plank {
+  background: linear-gradient(180deg, #68523d 0%, #523f2e 42%, #3c2d20 100%);
+  box-shadow:
+    0 14px 24px -4px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 236, 210, 0.16);
+}
+
+.rwm-book-spine {
+  position: relative;
+  border: 0;
+  border-radius: 4px 4px 1px 1px;
+  padding: 13px 4px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  transform: rotateZ(var(--spine-lean, 0deg));
+  transition:
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms ease;
+  box-shadow:
+    inset 5px 0 7px -2px rgba(255, 255, 255, 0.24),
+    inset 1.5px 0 1px rgba(255, 255, 255, 0.2),
+    inset -6px 0 9px -2px rgba(0, 0, 0, 0.36),
+    inset 0 2px 3px rgba(255, 255, 255, 0.14),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.24),
+    4px 4px 11px -3px rgba(22, 16, 10, 0.28);
+}
+
+/* Woven cloth texture */
+.rwm-book-spine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.035) 0 1px, transparent 1px 3px);
+}
+
+/* Straighten smoothly to 0deg on hover/focus before lifting -> ZERO clipping! */
+.rwm-book-spine:hover,
+.rwm-book-spine:focus-visible {
+  transform: rotateZ(0deg) translateY(-12px);
+  z-index: 10;
+  box-shadow:
+    inset 5px 0 7px -2px rgba(255, 255, 255, 0.28),
+    inset -6px 0 9px -2px rgba(0, 0, 0, 0.34),
+    0 18px 26px -6px rgba(18, 12, 6, 0.3);
+}
+
+/* Flush symmetric foreshortened paper page-block top cap (NEVER overhangs neighbor!) */
+.rwm-spine-top-pages {
+  position: absolute;
+  top: -8px;
+  left: 1px;
+  right: 1px;
+  height: 8px;
+  background:
+    repeating-linear-gradient(90deg, rgba(130, 114, 90, 0.14) 0 1px, transparent 1px 2.5px),
+    linear-gradient(180deg, #eae2d2 0%, #f7f2e7 60%, #ded4c1 100%);
+  clip-path: polygon(8% 0, 92% 0, 100% 100%, 0 100%);
+  pointer-events: none;
+}
+
+.rwm-spine-band {
+  width: 72%;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, rgba(242, 224, 184, 0.65), transparent);
+  flex: none;
+}
+
+.rwm-spine-title {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-family: var(--rwm-font-serif);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: rgba(250, 243, 228, 0.94);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.36);
+  line-height: 1;
+  max-height: 108px;
+  overflow: hidden;
+}
+
+.rwm-book-spine.is-light-cloth .rwm-spine-title {
+  color: #2b241c;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.rwm-book-spine.is-light-cloth .rwm-spine-band {
+  background: linear-gradient(90deg, transparent, rgba(64, 54, 42, 0.32), transparent);
+}
+
+.rwm-spine-foot {
+  display: grid;
+  place-items: center;
+  min-height: 12px;
+}
+
+.rwm-spine-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 224, 184, 0.48);
+}
+
+.rwm-book-spine.is-light-cloth .rwm-spine-dot {
+  border-color: rgba(64, 54, 42, 0.34);
+}
+
+.rwm-spine-pct {
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(250, 243, 228, 0.78);
+}
+
+.rwm-book-spine.is-light-cloth .rwm-spine-pct {
+  color: rgba(43, 36, 28, 0.72);
+}
+
+.rwm-silk-ribbon-drape {
+  position: absolute;
+  bottom: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 24px;
+  background: linear-gradient(90deg, #a33824 0%, #c84d35 45%, #8d2f1e 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  z-index: 9;
+  filter: drop-shadow(0 3px 4px rgba(40, 14, 8, 0.28));
+  pointer-events: none;
+}
+
+/* Single-book graceful dashed import slot */
+.rwm-spine-import-slot {
+  width: 44px;
+  height: 146px;
+  margin-left: 10px;
+  border-radius: 5px 5px 2px 2px;
+  border: 1.5px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.36);
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 4px;
+  transition: background 200ms ease, color 200ms ease, border-color 200ms ease;
+}
+
+.rwm-spine-import-slot span {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+}
+
+.rwm-spine-import-slot:hover {
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-spine-import-slot {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* ====== 4-STAGE CLIP-FREE ASMR BOOK PULL-OUT & OPEN OVERLAY ====== */
+.rwm-asmr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(246, 243, 236, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  perspective: 1200px;
+  cursor: pointer;
+  animation: rwmFadeIn 240ms ease;
+}
+
+.rwm-app-shell[data-rwm-theme="night"] .rwm-asmr-overlay {
+  background: rgba(14, 24, 29, 0.86);
+}
+
+.rwm-asmr-stage {
+  position: relative;
+  width: min(244px, 64vw);
+  height: min(344px, 52dvh);
+  transform-style: preserve-3d;
+  transition:
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms ease;
+}
+
+/* Stage 0: Straighten from initial lean angle to upright before pulling */
+.rwm-asmr-overlay.is-stage-straighten .rwm-asmr-stage {
+  transform: translateY(72px) rotateZ(var(--asmr-initial-lean, 0deg)) rotateY(-78deg) scale(0.68);
+}
+
+/* Stage 1: Gently pull upright book outward from shelf */
+.rwm-asmr-overlay.is-stage-pull .rwm-asmr-stage {
+  transform: translateY(16px) rotateZ(0deg) rotateY(-56deg) scale(0.86);
+}
+
+/* Stage 2: Rotate smoothly to present front hardcover */
+.rwm-asmr-overlay.is-stage-rotate .rwm-asmr-stage {
+  transform: translateY(0) rotateZ(0deg) rotateY(-8deg) scale(1);
+}
+
+/* Stage 3: Calmly open cover onto reading page */
+.rwm-asmr-overlay.is-stage-open .rwm-asmr-stage {
+  transform: translateY(0) rotateZ(0deg) rotateY(0deg) scale(1.06);
+}
+
+/* Lightweight return-to-shelf close fade */
+.rwm-asmr-overlay.is-stage-closing .rwm-asmr-stage {
+  transform: translateY(16px) rotateY(-12deg) scale(0.94);
+  opacity: 0.72;
+}
+
+.rwm-asmr-inside-page {
+  position: absolute;
+  inset: 4px 4px 4px 8px;
+  border-radius: 2px 10px 10px 2px;
+  background: linear-gradient(90deg, #eae3d5 0%, var(--bg-paper) 14%, var(--card-surface) 100%);
+  padding: 32px 22px;
+  box-shadow: 0 28px 54px -14px rgba(18, 22, 18, 0.28);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.rwm-asmr-page-title {
+  margin: 0 0 12px;
+  font-family: var(--rwm-font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-ink);
+}
+
+.rwm-asmr-page-excerpt {
+  margin: 0;
+  font-family: var(--rwm-font-serif);
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: var(--text-secondary);
+}
+
+.rwm-asmr-page-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.rwm-asmr-front-cover {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px 12px 12px 4px;
+  transform-origin: left center;
+  backface-visibility: hidden;
+  transition: transform 520ms cubic-bezier(0.24, 0.9, 0.32, 1);
+  padding: 40px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #faf3e5;
+  box-shadow:
+    inset 14px 0 18px -10px rgba(0, 0, 0, 0.35),
+    inset 2px 0 1px rgba(255, 255, 255, 0.22),
+    0 24px 48px -12px rgba(20, 16, 12, 0.36);
+}
+
+.rwm-asmr-front-cover.has-image {
+  padding: 0;
+  overflow: hidden;
+}
+
+.rwm-asmr-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rwm-asmr-front-cover.is-light-cloth {
+  color: #2b241c;
+}
+
+.rwm-asmr-overlay.is-stage-open .rwm-asmr-front-cover {
+  transform: rotateY(-148deg);
+}
+
+.rwm-asmr-overlay.is-stage-closing .rwm-asmr-front-cover {
+  animation: rwmCoverClose 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes rwmCoverClose {
+  from { transform: rotateY(-136deg); }
+  to { transform: rotateY(0deg); }
+}
+
+.rwm-asmr-cover-rule {
+  width: 36px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.38;
+  margin-bottom: 16px;
+}
+
+.rwm-asmr-cover-title {
+  font-family: var(--rwm-font-serif);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-align: center;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+
+.rwm-asmr-cover-author {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  opacity: 0.74;
+  text-align: center;
+}
+
+
