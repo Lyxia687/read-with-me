@@ -103,8 +103,10 @@ export interface ReaderViewProps {
   onOpenSoundscape?: () => void;
   onPageTurnFoley?: () => void;
   userNotes?: UserNote[];
-  onSaveUserNote?: (input: Omit<SaveUserNoteInput, 'bookId'>) => Promise<void> | void;
-  onDeleteUserNote?: (noteId: string) => Promise<void> | void;
+  onSaveUserNote?: (
+    input: Omit<SaveUserNoteInput, 'bookId'>,
+  ) => Promise<boolean | void> | boolean | void;
+  onDeleteUserNote?: (noteId: string) => Promise<boolean | void> | boolean | void;
   onOpenSearch?: () => void;
 }
 
@@ -713,7 +715,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goPrevSpread, goNextSpread, chromeOpen, overlayOpen, leaveReader, continuous]);
+  }, [
+    goPrevSpread,
+    goNextSpread,
+    chromeOpen,
+    overlayOpen,
+    noteComposer,
+    onOpenSearch,
+    leaveReader,
+    continuous,
+  ]);
 
   const pinSource = (ann: RwmAnnotation) => {
     const track = trackRef.current;
@@ -898,7 +909,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       color: 'cinnabar',
     };
     clearTextSelection();
-    void Promise.resolve(onSaveUserNote(payload)).then(() => showToast('已添加划线'));
+    void Promise.resolve(onSaveUserNote(payload))
+      .then((ok) => {
+        if (ok !== false) showToast('已添加划线');
+      })
+      .catch(() => {});
   }, [activeSelection, chapter.id, chapter.title, clearTextSelection, onSaveUserNote, showToast]);
 
   const handleOpenNoteComposerFromSelection = useCallback(() => {
@@ -1326,6 +1341,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 const Container = isEpigraph ? 'blockquote' : 'div';
                 const pieces: React.ReactNode[] = [];
                 let line: React.ReactNode[] = [];
+                const emittedPinIds = new Set<string>();
 
                 tokens.forEach((tok, idx) => {
                   const ann = tok.annotationId ? annMap.get(tok.annotationId) : undefined;
@@ -1346,7 +1362,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                       data-annotation-id={ann?.id}
                       data-user-note-id={uNote?.id}
                       role={ann || uNote ? 'button' : undefined}
-                      tabIndex={ann ? 0 : undefined}
+                      tabIndex={ann || uNote ? 0 : undefined}
                       aria-expanded={ann ? open : undefined}
                       onClick={
                         ann
@@ -1375,32 +1391,53 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                               }
                             : undefined
                       }
-                      onKeyDown={ann ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleToggleAnnotation(ann);
-                        }
-                      } : undefined}
+                      onKeyDown={
+                        ann
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleToggleAnnotation(ann);
+                              }
+                            }
+                          : uNote
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleOpenExistingNote(uNote);
+                                }
+                              }
+                            : undefined
+                      }
                     >
                       {tok.text}
                     </span>,
                   );
 
-                  // Inline ink pin at the tail of a personal highlight so users can edit/view
-                  // their margin note even when overlapping an AI companion note.
-                  if (uNote && tokens[idx + 1]?.userNoteId !== uNote.id) {
+                  // Emit each personal highlight's ink pin exactly once at its true endOffset
+                  // (including notes shadowed by newer overlapping highlights).
+                  const isLastToken = idx === tokens.length - 1;
+                  const endingNotes = (blockUserNotes ?? []).filter((n) => {
+                    if (emittedPinIds.has(n.id)) return false;
+                    return (
+                      (n.endOffset > tok.start && n.endOffset <= tok.end) ||
+                      isLastToken
+                    );
+                  });
+                  for (const pinNote of endingNotes) {
+                    emittedPinIds.add(pinNote.id);
                     line.push(
                       <button
-                        key={`upin-${uNote.id}-${tok.end}`}
+                        key={`upin-${pinNote.id}`}
                         type="button"
-                        className={`rwm-user-note-pin is-${uNote.color} ${uNote.note ? 'has-note' : ''}`}
-                        data-edit-user-note-id={uNote.id}
-                        aria-label={uNote.note ? '查看或编辑个人批注' : '编辑个人划线'}
-                        title={uNote.note || '编辑划线'}
+                        className={`rwm-user-note-pin is-${pinNote.color} ${pinNote.note ? 'has-note' : ''}`}
+                        data-edit-user-note-id={pinNote.id}
+                        aria-label={pinNote.note ? '查看或编辑个人批注' : '编辑个人划线'}
+                        title={pinNote.note || '编辑划线'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleOpenExistingNote(uNote);
+                          handleOpenExistingNote(pinNote);
                         }}
                       />,
                     );
@@ -1514,17 +1551,27 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             note: note || undefined,
             createdAt: noteComposer.createdAt,
           };
-          setNoteComposer(null);
-          void Promise.resolve(onSaveUserNote(payload)).then(() =>
-            showToast(note ? '已保存批注' : '已更新划线'),
-          );
+          void Promise.resolve(onSaveUserNote(payload))
+            .then((ok) => {
+              if (ok !== false) {
+                setNoteComposer(null);
+                showToast(note ? '已保存批注' : '已更新划线');
+              }
+            })
+            .catch(() => {});
         }}
         onDelete={
           noteComposer?.id && onDeleteUserNote
             ? () => {
                 const delId = noteComposer.id!;
-                setNoteComposer(null);
-                void Promise.resolve(onDeleteUserNote(delId)).then(() => showToast('已移除划线'));
+                void Promise.resolve(onDeleteUserNote(delId))
+                  .then((ok) => {
+                    if (ok !== false) {
+                      setNoteComposer(null);
+                      showToast('已移除划线');
+                    }
+                  })
+                  .catch(() => {});
               }
             : undefined
         }

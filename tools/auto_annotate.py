@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -41,6 +42,36 @@ _MD_CODE_RE = re.compile(r"`([^`\n]+)`")
 
 class BatchValidationError(Exception):
     """Raised when an LLM-generated annotation, recap, or guidebook JSON fails checks."""
+
+
+class LLMRequestError(Exception):
+    """Raised when an HTTP/network call to the LLM provider fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
+
+
+def is_loopback_base_url(base_url: str) -> bool:
+    """Return True only when the parsed URL hostname is an explicit loopback host."""
+    try:
+        host = (urllib.parse.urlparse(base_url).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return host in {"localhost", "127.0.0.1", "::1"}
+
+
+def _redact_secret(text: str, secret: str) -> str:
+    if not text or not secret:
+        return text
+    return text.replace(secret, "[REDACTED]")
 
 
 def strip_json_fences(raw_text: str) -> str:
@@ -266,11 +297,19 @@ def make_http_completer(
                 err_body = exc.read().decode("utf-8", errors="replace")[:400]
             except Exception:
                 pass
-            raise BatchValidationError(
-                f"LLM HTTP {exc.code} 错误：{err_body or exc.reason}"
+            safe_body = _redact_secret(err_body or str(exc.reason), api_key)
+            retryable = exc.code in (408, 429) or exc.code >= 500
+            raise LLMRequestError(
+                f"LLM HTTP {exc.code} 错误：{safe_body}",
+                status_code=exc.code,
+                retryable=retryable,
             ) from exc
-        except urllib.error.URLError as exc:
-            raise BatchValidationError(f"LLM 网络请求失败：{exc.reason}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise LLMRequestError(
+                f"LLM 网络请求失败：{_redact_secret(str(reason), api_key)}",
+                retryable=True,
+            ) from exc
 
         return parser(raw_bytes)
 
@@ -535,15 +574,15 @@ def _call_with_repair(
     delay_seconds: float,
     label: str,
 ) -> Any:
-    last_error = ""
+    last_validation_error = ""
     attempts = max(1, max_retries)
     for attempt in range(1, attempts + 1):
         prompt = (
             base_user_prompt
-            if attempt == 1
+            if not last_validation_error
             else (
                 f"{base_user_prompt}\n\n"
-                f"【上次输出校验未通过，请修正以下问题后重新输出完整合法 JSON】：{last_error}"
+                f"【上次输出校验未通过，请修正以下问题后重新输出完整合法 JSON】：{last_validation_error}"
             )
         )
         try:
@@ -551,11 +590,16 @@ def _call_with_repair(
             cleaned_json_str = strip_json_fences(raw_reply)
             parsed = json.loads(cleaned_json_str)
             return validator(parsed)
+        except LLMRequestError as exc:
+            if not exc.retryable or attempt >= attempts:
+                raise
+            if delay_seconds > 0:
+                time.sleep(delay_seconds * (2 ** (attempt - 1)))
         except (json.JSONDecodeError, BatchValidationError, ValidationError) as exc:
-            last_error = str(exc)
+            last_validation_error = str(exc)
             if attempt >= attempts:
                 raise BatchValidationError(
-                    f"[{label}] 连续 {attempts} 次尝试均未通过校验：{last_error}"
+                    f"[{label}] 连续 {attempts} 次尝试均未通过校验：{last_validation_error}"
                 ) from exc
             if delay_seconds > 0:
                 time.sleep(delay_seconds)
@@ -830,7 +874,7 @@ def main(argv: list[str] | None = None) -> int:
         key_env = args.api_key_env or DEFAULT_GEMINI_API_KEY_ENV
 
     api_key = os.environ.get(key_env, "").strip()
-    if not api_key and "localhost" not in base_url and "127.0.0.1" not in base_url:
+    if not api_key and not is_loopback_base_url(base_url):
         print(
             f"错误：未检测到环境变量 {key_env}。请先设置 API Key，例如：\n"
             f"  PowerShell: $env:{key_env} = 'your-key'\n"

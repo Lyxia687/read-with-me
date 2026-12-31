@@ -9,8 +9,11 @@ import pytest
 
 from tools.auto_annotate import (
     BatchValidationError,
+    LLMRequestError,
     build_gemini_request,
     build_openai_request,
+    is_loopback_base_url,
+    make_http_completer,
     parse_gemini_response,
     parse_openai_response,
     run_auto_annotate,
@@ -291,3 +294,129 @@ def test_run_auto_annotate_retries_repair_resumes_and_builds_valid_rwm(tmp_path:
     )
     assert calls_on_resume == []
     assert summary2["annotationCount"] == 1
+
+
+def test_http_401_fails_fast_redacts_key_and_loopback_uses_hostname(tmp_path: Path) -> None:
+    import io
+    import urllib.error
+
+    # Loopback check must inspect parsed hostname, never substring query/path
+    assert is_loopback_base_url("http://localhost:11434/v1") is True
+    assert is_loopback_base_url("http://127.0.0.1:8080/v1") is True
+    assert is_loopback_base_url("http://[::1]:11434/v1") is True
+    assert is_loopback_base_url("https://api.example.com/v1?localhost=1") is False
+    assert is_loopback_base_url("https://127.0.0.1.evil.example/v1") is False
+
+    raw_dir = _sample_raw_book(tmp_path)
+    calls = 0
+
+    def failing_401_urlopen(req: Any, timeout: int = 120) -> Any:
+        nonlocal calls
+        calls += 1
+        raise urllib.error.HTTPError(
+            req.full_url,
+            401,
+            "Unauthorized",
+            hdrs={},  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"error": "Invalid key sk-super-secret-xyz"}'),
+        )
+
+    completer = make_http_completer(
+        provider="openai",
+        base_url="https://api.example.com/v1",
+        model="gpt-4o-mini",
+        api_key="sk-super-secret-xyz",
+        urlopen_fn=failing_401_urlopen,
+    )
+
+    with pytest.raises(LLMRequestError) as exc_info:
+        run_auto_annotate(
+            raw_dir=raw_dir,
+            annotations_dir=tmp_path / "annotations",
+            output_rwm=tmp_path / "out.rwm",
+            complete_fn=completer,
+            max_retries=3,
+            delay_seconds=0.0,
+        )
+
+    # Fatal HTTP 401 must fail fast on attempt 1 and redact the API key
+    assert calls == 1
+    assert "sk-super-secret-xyz" not in str(exc_info.value)
+
+
+def test_transient_http_503_retries_without_mutating_user_prompt(tmp_path: Path) -> None:
+    import io
+    import urllib.error
+
+    raw_dir = _sample_raw_book(tmp_path)
+    seen_user_prompts: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, body: bytes) -> None:
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    attempt = 0
+
+    def flaky_urlopen(req: Any, timeout: int = 120) -> Any:
+        nonlocal attempt
+        attempt += 1
+        payload = json.loads(req.data.decode("utf-8"))
+        seen_user_prompts.append(payload["messages"][1]["content"])
+        if attempt == 1:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                503,
+                "Service Unavailable",
+                hdrs={},  # type: ignore[arg-type]
+                fp=io.BytesIO(b"upstream overloaded"),
+            )
+        valid_batch = json.dumps(
+            {
+                "batchId": "batch_01",
+                "roadsigns": {"ch001-b0002": "一句路标"},
+                "annotations": [
+                    {
+                        "id": "a1",
+                        "blockId": "ch001-b0003",
+                        "exactQuote": "未经审视的生活不值得过",
+                        "layer1Title": "三秒人话",
+                        "layer1": "通俗解释。",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        return _FakeResp(
+            json.dumps({"choices": [{"message": {"content": valid_batch}}]}).encode("utf-8")
+        )
+
+    completer = make_http_completer(
+        provider="openai",
+        base_url="https://api.example.com/v1",
+        model="gpt-4o-mini",
+        api_key="sk-test",
+        urlopen_fn=flaky_urlopen,
+    )
+    run_auto_annotate(
+        raw_dir=raw_dir,
+        annotations_dir=tmp_path / "annotations",
+        output_rwm=tmp_path / "out.rwm",
+        complete_fn=completer,
+        max_retries=3,
+        delay_seconds=0.0,
+        skip_recaps=True,
+        skip_guidebook=True,
+    )
+    assert attempt == 2
+    # Transient 503 retry must NOT inject raw HTTP error body into user prompt
+    assert seen_user_prompts[0] == seen_user_prompts[1]
+    assert "upstream overloaded" not in seen_user_prompts[1]

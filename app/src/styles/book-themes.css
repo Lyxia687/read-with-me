@@ -853,7 +853,29 @@
   left: 50%;
   bottom: max(46px, calc(env(safe-area-inset-bottom) + 40px));
   transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rwm-selection-bar.is-docked::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .rwm-selection-bar.is-docked {
+    padding: 4px 5px;
+    gap: 1px;
+  }
+  .rwm-selection-bar.is-docked .rwm-selection-btn {
+    padding: 6px 8px;
+    font-size: 12px;
+    gap: 3px;
+  }
+  .rwm-selection-bar.is-docked .rwm-selection-btn.is-icon-only {
+    padding: 6px 7px;
+  }
 }
 
 .rwm-selection-btn {
@@ -957,6 +979,7 @@
 }
 
 .rwm-user-note-pin {
+  position: relative;
   display: inline-block;
   width: 7px;
   height: 7px;
@@ -968,6 +991,11 @@
   cursor: pointer;
   opacity: 0.85;
   transition: transform 160ms ease, opacity 160ms ease;
+}
+.rwm-user-note-pin::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
 }
 .rwm-user-note-pin.has-note {
   width: 8px;

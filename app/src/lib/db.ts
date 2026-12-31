@@ -558,18 +558,25 @@ export async function recordReadingSeconds(
   const db = await openDatabase();
   const tx = db.transaction(STORE_READING_STATS, 'readwrite');
   const store = tx.objectStore(STORE_READING_STATS);
-  const existing = await requestToPromise(
-    store.get(bookId) as IDBRequest<BookReadingStats | undefined>,
-  );
-  const days = new Set(existing?.activeDays ?? []);
-  if (safeDelta > 0) days.add(today);
-  const updated: BookReadingStats = {
+  let updated: BookReadingStats = {
     bookId,
-    totalSeconds: (existing?.totalSeconds ?? 0) + safeDelta,
+    totalSeconds: safeDelta,
     lastSessionAt: Date.now(),
-    activeDays: Array.from(days).sort(),
+    activeDays: safeDelta > 0 ? [today] : [],
   };
-  store.put(updated);
+  const getReq = store.get(bookId) as IDBRequest<BookReadingStats | undefined>;
+  getReq.onsuccess = () => {
+    const existing = getReq.result;
+    const days = new Set(existing?.activeDays ?? []);
+    if (safeDelta > 0) days.add(today);
+    updated = {
+      bookId,
+      totalSeconds: (existing?.totalSeconds ?? 0) + safeDelta,
+      lastSessionAt: Date.now(),
+      activeDays: Array.from(days).sort(),
+    };
+    store.put(updated);
+  };
   await transactionDone(tx);
   return updated;
 }

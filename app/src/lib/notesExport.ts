@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import type { HighlightColor, StoredBookSummary, UserNote } from '../types/rwm';
 import { copyPlainText } from './clipboard';
 
@@ -83,10 +86,32 @@ export function exportNotesToMarkdown(
 export async function shareOrCopyNotesMarkdown(
   book: StoredBookSummary,
   notes: UserNote[],
-): Promise<'copied' | 'downloaded' | 'failed'> {
+): Promise<'copied' | 'shared' | 'downloaded' | 'failed'> {
   const md = exportNotesToMarkdown(book, notes);
   const copied = await copyPlainText(md);
   if (copied) return 'copied';
+
+  const safeTitle = book.manifest.title.replace(/[\\/:*?"<>|\s]+/g, '_') || '伴读';
+  const filename = `${safeTitle}-笔记.md`;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const written = await Filesystem.writeFile({
+        path: filename,
+        data: md,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      await Share.share({
+        title: `《${book.manifest.title}》读书笔记`,
+        files: [written.uri],
+        dialogTitle: '保存或分享 Markdown 读书笔记',
+      });
+      return 'shared';
+    } catch {
+      return 'failed';
+    }
+  }
 
   if (typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
     try {
@@ -94,7 +119,7 @@ export async function shareOrCopyNotesMarkdown(
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${book.manifest.title.replace(/[\\/:*?"<>|]/g, '_')}-笔记.md`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();

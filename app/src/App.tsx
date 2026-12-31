@@ -183,9 +183,10 @@ export const App: React.FC<AppProps> = ({
     const bookId = activeBook.bookId;
     let lastTick = Date.now();
     let pendingSec = 0;
+    let wasVisible = document.visibilityState === 'visible';
 
-    const flush = () => {
-      if (document.visibilityState === 'visible') {
+    const flush = (forceCapture = false) => {
+      if (forceCapture || document.visibilityState === 'visible') {
         const now = Date.now();
         const elapsed = Math.floor((now - lastTick) / 1000);
         if (elapsed > 0 && elapsed < 300) {
@@ -204,11 +205,15 @@ export const App: React.FC<AppProps> = ({
       }
     };
 
-    const interval = window.setInterval(flush, 30_000);
+    const interval = window.setInterval(() => flush(false), 30_000);
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        flush();
+        if (wasVisible) {
+          flush(true);
+        }
+        wasVisible = false;
       } else {
+        wasVisible = true;
         lastTick = Date.now();
       }
     };
@@ -216,7 +221,7 @@ export const App: React.FC<AppProps> = ({
     return () => {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
-      flush();
+      flush(wasVisible);
     };
   }, [isReading, activeBook]);
 
@@ -653,27 +658,39 @@ export const App: React.FC<AppProps> = ({
   );
 
   const handleSaveUserNote = useCallback(
-    async (payload: Omit<SaveUserNoteInput, 'bookId'>) => {
-      if (!activeBook) return;
-      await saveUserNote({ ...payload, bookId: activeBook.bookId });
-      const updated = await listUserNotes(activeBook.bookId);
-      if (activeBookRef.current?.bookId === activeBook.bookId) {
-        setActiveUserNotes(updated);
+    async (payload: Omit<SaveUserNoteInput, 'bookId'>): Promise<boolean> => {
+      if (!activeBook) return false;
+      try {
+        await saveUserNote({ ...payload, bookId: activeBook.bookId });
+        const updated = await listUserNotes(activeBook.bookId);
+        if (activeBookRef.current?.bookId === activeBook.bookId) {
+          setActiveUserNotes(updated);
+        }
+        return true;
+      } catch {
+        reportStorageError();
+        return false;
       }
     },
-    [activeBook],
+    [activeBook, reportStorageError],
   );
 
   const handleDeleteUserNote = useCallback(
-    async (noteId: string) => {
-      if (!activeBook) return;
-      await deleteUserNote(noteId);
-      const updated = await listUserNotes(activeBook.bookId);
-      if (activeBookRef.current?.bookId === activeBook.bookId) {
-        setActiveUserNotes(updated);
+    async (noteId: string): Promise<boolean> => {
+      if (!activeBook) return false;
+      try {
+        await deleteUserNote(noteId);
+        const updated = await listUserNotes(activeBook.bookId);
+        if (activeBookRef.current?.bookId === activeBook.bookId) {
+          setActiveUserNotes(updated);
+        }
+        return true;
+      } catch {
+        reportStorageError();
+        return false;
       }
     },
-    [activeBook],
+    [activeBook, reportStorageError],
   );
 
   const handleExportActiveNotes = useCallback(() => {
@@ -684,9 +701,11 @@ export const App: React.FC<AppProps> = ({
         message:
           outcome === 'copied'
             ? '已复制整本 Markdown 读书笔记到剪贴板'
-            : outcome === 'downloaded'
-              ? '已导出 Markdown 读书笔记文件'
-              : '导出笔记失败，请重试',
+            : outcome === 'shared'
+              ? '已打开系统分享，可保存或发送 Markdown 笔记'
+              : outcome === 'downloaded'
+                ? '已导出 Markdown 读书笔记文件'
+                : '导出笔记失败，请重试',
       });
     });
   }, [activeBook, activeUserNotes]);
@@ -834,8 +853,8 @@ export const App: React.FC<AppProps> = ({
               void handleNavigateChapter(targetChapterId, goToEnd, targetBlockId).catch(reportStorageError)
             }
             onToggleDogEar={(payload) => void handleToggleDogEar(payload).catch(reportStorageError)}
-            onSaveUserNote={(payload) => void handleSaveUserNote(payload).catch(reportStorageError)}
-            onDeleteUserNote={(noteId) => void handleDeleteUserNote(noteId).catch(reportStorageError)}
+            onSaveUserNote={handleSaveUserNote}
+            onDeleteUserNote={handleDeleteUserNote}
             onOpenToc={() => { setTocTab('toc'); setTocOpen(true); }}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenGuidebook={
