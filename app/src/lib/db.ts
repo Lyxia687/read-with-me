@@ -240,7 +240,10 @@ function toSummary(record: StoredBookRecord): StoredBookSummary {
  * Re-importing the same `bookId` updates manifest, chapters, guidebook, and assets
  * while preserving existing `ReadingProgress` and `DogEarBookmark[]`.
  */
-export async function importRwmIntoDb(pkg: ParsedRwmPackage): Promise<StoredBookSummary> {
+export async function importRwmIntoDb(
+  pkg: ParsedRwmPackage,
+  options?: { importedAt?: number },
+): Promise<StoredBookSummary> {
   const db = await openDatabase();
   const { manifest, chapters, guidebook, assets } = pkg;
   const bookId = manifest.bookId;
@@ -258,7 +261,7 @@ export async function importRwmIntoDb(pkg: ParsedRwmPackage): Promise<StoredBook
     bookId,
     manifest: manifest as RwmManifest,
     hasGuidebook: Boolean(guidebook && guidebook.sections.length > 0),
-    importedAt: Date.now(),
+    importedAt: options?.importedAt ?? Date.now(),
     coverDataUrl,
     guidebook,
   };

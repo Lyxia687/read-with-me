@@ -63,7 +63,11 @@ import './styles/book-themes.css';
 import './styles/app-shell.css';
 
 const PRELOAD_FLAG_KEY = 'rwm_preload_initialized';
-const PRELOAD_BOOK_URL = './preloaded/tao-te-ching.rwm';
+const PRELOAD_BOOK_SPECS = [
+  { url: './preloaded/renjian-cihua.rwm', optional: true },
+  { url: './preloaded/xiaoyaoyou.rwm', optional: true },
+  { url: './preloaded/tao-te-ching.rwm', optional: false },
+] as const;
 
 export interface AppProps {
   /**
@@ -97,13 +101,38 @@ function writePreloadFlag(): void {
   }
 }
 
-async function fetchPreloadedRwmBytes(): Promise<Uint8Array> {
-  const response = await fetch(PRELOAD_BOOK_URL);
-  if (!response.ok) {
-    throw new Error(`无法加载预置藏书（HTTP ${response.status}）。`);
+async function fetchPreloadedRwmPackages(): Promise<ReturnType<typeof parseRwmArchive>[]> {
+  const results = await Promise.all(
+    PRELOAD_BOOK_SPECS.map(async (spec) => {
+      try {
+        const response = await fetch(spec.url);
+        if (!response.ok) {
+          if (spec.optional) return null;
+          throw new Error(`无法加载预置藏书（HTTP ${response.status}）。`);
+        }
+        const buffer = await response.arrayBuffer();
+        return parseRwmArchive(new Uint8Array(buffer));
+      } catch (err) {
+        if (spec.optional) return null;
+        throw err instanceof Error
+          ? err
+          : new Error('无法加载预置藏书，请检查应用资源完整性。');
+      }
+    }),
+  );
+
+  // Deduplicate by bookId while preserving last occurrence so primary stays newest/hero
+  const deduped = new Map<string, ReturnType<typeof parseRwmArchive>>();
+  for (const pkg of results) {
+    if (!pkg) continue;
+    deduped.delete(pkg.manifest.bookId);
+    deduped.set(pkg.manifest.bookId, pkg);
   }
-  const buffer = await response.arrayBuffer();
-  return new Uint8Array(buffer);
+  const packages = Array.from(deduped.values());
+  if (packages.length === 0) {
+    throw new Error('无法加载预置藏书，请检查应用资源完整性。');
+  }
+  return packages;
 }
 
 export const App: React.FC<AppProps> = ({
@@ -458,10 +487,13 @@ export const App: React.FC<AppProps> = ({
 
         if (initialBooks.length === 0 && !readPreloadFlag()) {
           try {
-            const bytes = await fetchPreloadedRwmBytes();
+            const packages = await fetchPreloadedRwmPackages();
             if (cancelled) return;
-            const pkg = parseRwmArchive(bytes);
-            await importRwmIntoDb(pkg);
+            const baseTs = Date.now();
+            for (let i = 0; i < packages.length; i += 1) {
+              if (cancelled) return;
+              await importRwmIntoDb(packages[i], { importedAt: baseTs + i });
+            }
             writePreloadFlag();
             if (!cancelled) {
               await refreshLibraryState();
@@ -525,16 +557,25 @@ export const App: React.FC<AppProps> = ({
     setIsImporting(true);
     setNotice(null);
     try {
-      const bytes = await fetchPreloadedRwmBytes();
-      const summary = await importRwmBytes(bytes);
-      if (summary) {
+      const packages = await fetchPreloadedRwmPackages();
+      const baseTs = Date.now();
+      const restored: StoredBookSummary[] = [];
+      for (let i = 0; i < packages.length; i += 1) {
+        restored.push(await importRwmIntoDb(packages[i], { importedAt: baseTs + i }));
+      }
+      await refreshLibraryState();
+      const primary = restored[restored.length - 1];
+      if (primary) {
         writePreloadFlag();
         setNotice({
           type: 'info',
-          message: `已恢复预置藏书《${summary.manifest.title}》`,
+          message:
+            restored.length > 1
+              ? `已恢复 ${restored.length} 本预置藏书（含《${primary.manifest.title}》等）`
+              : `已恢复预置藏书《${primary.manifest.title}》`,
           actionLabel: '开始阅读',
           onAction: () => {
-            void openBook(summary).catch(reportStorageError);
+            void openBook(primary).catch(reportStorageError);
           },
         });
       }
@@ -549,7 +590,7 @@ export const App: React.FC<AppProps> = ({
     } finally {
       setIsImporting(false);
     }
-  }, [importRwmBytes, openBook, reportStorageError]);
+  }, [openBook, refreshLibraryState, reportStorageError]);
 
   const handleDeleteBook = useCallback(
     async (bookId: string) => {
