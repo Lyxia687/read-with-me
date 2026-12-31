@@ -21,6 +21,7 @@ import { BookDossier } from './BookDossier';
 import { loadBookDossierMetrics, type BookDossierMetrics } from '../lib/bookDossierStats';
 import { getSpinePalette } from '../lib/spineGeometry';
 import type {
+  BookReadingStats,
   ReaderSettings,
   ReadingProgress,
   RwmChapterSummary,
@@ -42,6 +43,7 @@ export interface BookshelfViewProps {
   books: StoredBookSummary[];
   progressMap: Record<string, ReadingProgress>;
   bookmarkCountMap: Record<string, number>;
+  readingStatsMap?: Record<string, BookReadingStats>;
   theme: ReaderSettings['theme'];
   isBootstrapping?: boolean;
   isImporting?: boolean;
@@ -148,6 +150,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   books,
   progressMap,
   bookmarkCountMap,
+  readingStatsMap = {},
   theme,
   isBootstrapping = false,
   isImporting = false,
@@ -717,6 +720,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                   <BookDossier
                     book={dossierBook}
                     progress={progressMap[dossierBook.bookId]}
+                    readingStats={readingStatsMap[dossierBook.bookId]}
                     bookmarkCount={bookmarkCountMap[dossierBook.bookId] ?? 0}
                     metrics={dossierMetrics}
                     progressPercent={dossierStats.percent}
@@ -861,6 +865,7 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                 <BookDossier
                   book={dossierBook}
                   progress={progressMap[dossierBook.bookId]}
+                  readingStats={readingStatsMap[dossierBook.bookId]}
                   bookmarkCount={bookmarkCountMap[dossierBook.bookId] ?? 0}
                   metrics={dossierMetrics}
                   progressPercent={dossierStats.percent}
