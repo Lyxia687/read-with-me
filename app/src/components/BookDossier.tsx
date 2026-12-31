@@ -97,7 +97,9 @@ export const BookDossier: React.FC<BookDossierProps> = ({
           <span>全书篇幅</span>
         </div>
         <div className="rwm-metric-cell">
-          <strong>{totalAnnotations > 0 ? `${totalAnnotations}条` : '精读本'}</strong>
+          <strong>
+            {metrics === null ? '—' : `${totalAnnotations}条`}
+          </strong>
           <span>双层夹笺</span>
         </div>
         <div className="rwm-metric-cell">

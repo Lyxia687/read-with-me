@@ -851,7 +851,7 @@
 
 .rwm-selection-bar.is-docked {
   left: 50%;
-  bottom: max(22px, calc(env(safe-area-inset-bottom) + 16px));
+  bottom: max(46px, calc(env(safe-area-inset-bottom) + 40px));
   transform: translateX(-50%);
   max-width: calc(100vw - 24px);
 }

@@ -132,7 +132,6 @@ export const App: React.FC<AppProps> = ({
   const [soundscapeOpen, setSoundscapeOpen] = useState(false);
   const [soundActive, setSoundActive] = useState(() => soundscapeEngine.getState().masterActive);
   const [transitionReq, setTransitionReq] = useState<BookOpenTransitionRequest | null>(null);
-  const pendingBackRef = useRef(false);
 
   useEffect(() => {
     setSoundActive(soundscapeEngine.getState().masterActive);
@@ -213,7 +212,6 @@ export const App: React.FC<AppProps> = ({
     if (allowAsmr) {
       const pal = getSpinePalette(book.bookId);
       const stats = computeBookReadingStats(book, progressMap[book.bookId]);
-      pendingBackRef.current = false;
       setTransitionReq({
         mode: resolvedTrigger === 'spine' ? 'open-spine' : 'open-cover',
         book,
@@ -567,7 +565,6 @@ export const App: React.FC<AppProps> = ({
     commitLeaveReader();
 
     if (shouldAnimateClose && leavingBook && pal && stats) {
-      pendingBackRef.current = false;
       setTransitionReq({
         mode: 'close-cover',
         book: leavingBook,
@@ -579,13 +576,8 @@ export const App: React.FC<AppProps> = ({
   }, [commitLeaveReader, progressMap, settings.bookOpenAnimation]);
 
   const handleTransitionComplete = useCallback(() => {
-    const shouldLeave = pendingBackRef.current;
-    pendingBackRef.current = false;
     setTransitionReq(null);
-    if (shouldLeave) {
-      commitLeaveReader();
-    }
-  }, [commitLeaveReader]);
+  }, []);
 
   useEffect(() => {
     if (!activeBook || notice?.type !== 'error') return;

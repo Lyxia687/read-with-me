@@ -357,4 +357,44 @@ describe('SoundscapeEngine & SoundscapeSheet', () => {
 
     engine.dispose();
   });
+
+  it('ignores sleep timer while paused, routes foley through masterGain, and applies stereo panning when supported', () => {
+    const mock = createMockAudioContext();
+    const panners: Array<{ pan: { value: number }; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
+    (mock.spy as Record<string, unknown>).createStereoPanner = vi.fn(() => {
+      const p = {
+        pan: { value: 0, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn() },
+        connect: vi.fn(function (this: unknown) { return this; }),
+        disconnect: vi.fn(),
+      };
+      panners.push(p);
+      return p;
+    });
+
+    const engine = new SoundscapeEngine({
+      createAudioContext: () => mock.ctx,
+      storageKey: STORAGE_KEY,
+    });
+
+    // Starting sleep timer while paused must be a no-op
+    engine.setSleepTimer(15);
+    expect(engine.getState().sleepTimerMinutes).toBe(0);
+    expect(engine.getState().sleepEndsAt).toBeNull();
+
+    // Activating rain + night attaches stereo panners on opposite sides
+    engine.setTrackLevel('rain', 0.5);
+    engine.setTrackLevel('night', 0.4);
+    expect(panners.length).toBeGreaterThanOrEqual(2);
+    expect(panners.some((p) => p.pan.value < 0)).toBe(true);
+    expect(panners.some((p) => p.pan.value > 0)).toBe(true);
+
+    // Master gain is the very first GainNode created; foley should connect to masterGain, not destination
+    const masterGain = mock.spy.createGain.mock.results[0].value;
+    const gainCountBefore = mock.spy.createGain.mock.results.length;
+    engine.playPaperFoley('pull');
+    const foleyGain = mock.spy.createGain.mock.results[gainCountBefore].value;
+    expect(foleyGain.connect).toHaveBeenCalledWith(masterGain);
+
+    engine.dispose();
+  });
 });

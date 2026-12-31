@@ -560,6 +560,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     );
   }, [continuous, visibleBookmark, bookmarks, chapter.id, blockOffsets, spreadIndex, metrics, totalSpreads]);
 
+  const clearTextSelection = useCallback(() => {
+    setActiveSelection(null);
+    try {
+      window.getSelection?.()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear failures
+    }
+  }, []);
+
   const commitSpreadTurn = useCallback(
     (nextSpread: number, direction: 'next' | 'prev' | null) => {
       const track = trackRef.current;
@@ -584,10 +593,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setSpreadIndex(clamped);
       reportPosition(fallbackRatioRef.current);
       if (direction) {
+        clearTextSelection();
         onPageTurnFoley?.();
       }
     },
-    [blockOffsets, metrics, onPageTurnFoley, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
+    [blockOffsets, clearTextSelection, metrics, onPageTurnFoley, reportPosition, settings.pageAnimation, totalSpreads, triggerCurlAnimation],
   );
 
   const goPrevSpread = useCallback(() => {
@@ -765,15 +775,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, []);
-
-  const clearTextSelection = useCallback(() => {
-    setActiveSelection(null);
-    try {
-      window.getSelection?.()?.removeAllRanges();
-    } catch {
-      // Ignore selection clear failures
-    }
   }, []);
 
   // Dismiss SelectionActionBar whenever any drawer, modal, or soundscape sheet opens
@@ -1110,7 +1111,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <div
             ref={pageClipRef}
             className="rwm-page-clip"
-            onScroll={continuous ? handleScroll : undefined}
+            onScroll={continuous ? () => { clearTextSelection(); handleScroll(); } : undefined}
             style={continuous ? undefined : {
               width: `${metrics.usableWidth}px`,
               height: `${viewport.stageInnerHeight}px`,

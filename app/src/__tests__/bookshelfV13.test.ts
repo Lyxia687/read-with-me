@@ -440,4 +440,41 @@ describe('BookshelfView v1.3, BookOpenTransition & App Escape stacking', () => {
       localStorage.removeItem('rwm_preload_initialized');
     }
   });
+
+  it('uses theme-aware ASMR crease token, webkit backdrop filter, and loading placeholder in BookDossier (v1.4 polish)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(path.resolve(__dirname, '../styles/app-shell.css'), 'utf-8');
+    const insideRule = css.slice(
+      css.indexOf('.rwm-asmr-inside-page {'),
+      css.indexOf('}', css.indexOf('.rwm-asmr-inside-page {')) + 1,
+    );
+    expect(insideRule).not.toContain('#eae3d5');
+    expect(insideRule).toContain('var(--desk-bg-accent)');
+
+    const badgeRule = css.slice(
+      css.indexOf('.rwm-hero-progress-badge {'),
+      css.indexOf('}', css.indexOf('.rwm-hero-progress-badge {')) + 1,
+    );
+    expect(badgeRule).toContain('-webkit-backdrop-filter');
+
+    const { BookDossier } = await import('../components/BookDossier');
+    const mounted = mount(
+      React.createElement(BookDossier, {
+        book: makeBook('loading-b', '测试书'),
+        bookmarkCount: 0,
+        metrics: null,
+        progressPercent: 0,
+        hasStarted: false,
+        onOpenBook: vi.fn(),
+        onRequestDelete: vi.fn(),
+      }),
+    );
+    try {
+      const cells = mounted.container.querySelectorAll('.rwm-metric-cell strong');
+      expect(cells[1].textContent).toBe('—');
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

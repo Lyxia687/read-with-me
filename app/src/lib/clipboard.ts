@@ -21,6 +21,7 @@ export async function copyPlainText(text: string): Promise<boolean> {
   const textarea = document.createElement('textarea');
   textarea.value = normalized;
   textarea.setAttribute('readonly', '');
+  textarea.setAttribute('inputmode', 'none');
   textarea.style.position = 'fixed';
   textarea.style.top = '-9999px';
   textarea.style.left = '-9999px';
