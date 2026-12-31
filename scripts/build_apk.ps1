@@ -1,6 +1,6 @@
 param(
     [string]$PreloadRwm = "",
-    [string]$Version = "1.3"
+    [string]$Version = "1.4"
 )
 
 Set-StrictMode -Version Latest
