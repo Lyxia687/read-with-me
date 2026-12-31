@@ -347,12 +347,22 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
     setDragY(nextY);
   };
 
-  const handleSheetPointerEnd = (e: React.PointerEvent<HTMLElement>) => {
+  const handleSheetPointerCancel = () => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    setDragY(null);
+  };
+
+  const handleSheetPointerEnd = (
+    e: React.PointerEvent<HTMLElement>,
+    allowTapToggle: boolean,
+  ) => {
     if (!dragRef.current.active) return;
     dragRef.current.active = false;
     const moved = Math.abs(e.clientY - dragRef.current.startPointerY);
     if (moved < 6) {
       setDragY(null);
+      if (!allowTapToggle) return;
       if (detent === 'detail') snapToDetent('mid');
       else if (detent === 'mid') snapToDetent('shelf');
       else snapToDetent('mid');
@@ -440,7 +450,9 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   const columnsPerTier = isWide
     ? viewport.width >= 1140
       ? 6
-      : 5
+      : viewport.width >= 940
+        ? 5
+        : 4
     : viewport.width >= 430
       ? 5
       : 4;
@@ -792,8 +804,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
               }}
               onPointerDown={handleSheetPointerDown}
               onPointerMove={handleSheetPointerMove}
-              onPointerUp={handleSheetPointerEnd}
-              onPointerCancel={handleSheetPointerEnd}
+              onPointerUp={(e) => handleSheetPointerEnd(e, false)}
+              onPointerCancel={handleSheetPointerCancel}
             >
               <h2 className="rwm-hero-editorial-title" title={heroBook.manifest.title}>
                 {heroMainTitle}
@@ -871,8 +883,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                 className="rwm-sheet-handle-zone"
                 onPointerDown={handleSheetPointerDown}
                 onPointerMove={handleSheetPointerMove}
-                onPointerUp={handleSheetPointerEnd}
-                onPointerCancel={handleSheetPointerEnd}
+                onPointerUp={(e) => handleSheetPointerEnd(e, true)}
+                onPointerCancel={handleSheetPointerCancel}
               >
                 <span className="rwm-sheet-grab-bar" aria-hidden="true" />
                 <span

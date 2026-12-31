@@ -297,4 +297,147 @@ describe('BookshelfView v1.3, BookOpenTransition & App Escape stacking', () => {
       localStorage.removeItem('rwm_preload_initialized');
     }
   });
+
+  it('resets double padding on .rwm-study-shell and caps Mate X5 800px wide shelf to 4 spines per tier with flex:none (Important #5 & #6)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const css = fs.readFileSync(
+      path.resolve(__dirname, '../styles/app-shell.css'),
+      'utf-8',
+    );
+    const studyShellRule = css.slice(
+      css.indexOf('.rwm-study-shell {'),
+      css.indexOf('}', css.indexOf('.rwm-study-shell {')) + 1,
+    );
+    expect(studyShellRule).toContain('padding: 0;');
+
+    const spineRule = css.slice(
+      css.indexOf('.rwm-book-spine {'),
+      css.indexOf('}', css.indexOf('.rwm-book-spine {')) + 1,
+    );
+    expect(spineRule).toContain('flex: none;');
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+    const fiveBooks = [1, 2, 3, 4, 5].map((n) => makeBook(`w-${n}`, `第${n}本书`));
+    const mounted = mount(
+      React.createElement(BookshelfView, {
+        books: fiveBooks,
+        progressMap: {},
+        bookmarkCountMap: {},
+        theme: 'parchment',
+        onOpenBook: vi.fn(),
+        onImportFile: vi.fn(),
+        onDeleteBook: vi.fn(),
+        onRestorePreloaded: vi.fn(),
+        onChangeTheme: vi.fn(),
+      }),
+    );
+    try {
+      const tiers = mounted.container.querySelectorAll('.rwm-spine-tier');
+      expect(tiers).toHaveLength(2);
+      expect(tiers[0].querySelectorAll('.rwm-book-spine')).toHaveLength(4);
+      expect(tiers[1].querySelectorAll('.rwm-book-spine')).toHaveLength(1);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('clears spine click suppression after pointercancel and ignores pointercancel/hero-tap detent snaps (Important #7 & #8)', () => {
+    vi.useFakeTimers();
+    const bookA = makeBook('book-a', '道德经', '老子');
+    const bookB = makeBook('book-b', '理想国', '柏拉图');
+    const onOpenBook = vi.fn();
+
+    const mounted = mount(
+      React.createElement(BookshelfView, {
+        books: [bookA, bookB],
+        progressMap: {},
+        bookmarkCountMap: {},
+        theme: 'parchment',
+        onOpenBook,
+        onImportFile: vi.fn(),
+        onDeleteBook: vi.fn(),
+        onRestorePreloaded: vi.fn(),
+        onChangeTheme: vi.fn(),
+      }),
+    );
+
+    try {
+      const root = mounted.container.querySelector<HTMLElement>('.rwm-study-shell')!;
+      const handle = mounted.container.querySelector<HTMLElement>('.rwm-sheet-handle-zone')!;
+      const hero = mounted.container.querySelector<HTMLElement>('.rwm-hero-editorial')!;
+
+      // pointercancel on handle must NOT advance detent from mid -> shelf
+      act(() => {
+        handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 180, clientY: 380 }));
+        handle.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true, clientX: 180, clientY: 380 }));
+      });
+      expect(root.dataset.detent).toBe('mid');
+
+      // Plain tap on empty hero backdrop must NOT advance detent from mid -> shelf
+      act(() => {
+        hero.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 180, clientY: 160 }));
+        hero.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 180, clientY: 160 }));
+      });
+      expect(root.dataset.detent).toBe('mid');
+
+      // Long-press on spine followed by pointercancel (no click): suppression must expire so next tap opens book
+      const spineB = mounted.container.querySelector<HTMLButtonElement>('[data-spine-book-id="book-b"]')!;
+      act(() => {
+        spineB.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 440 }));
+        vi.advanceTimersByTime(470);
+        spineB.dispatchEvent(new MouseEvent('pointercancel', { bubbles: true, clientX: 100, clientY: 440 }));
+      });
+      expect(onOpenBook).not.toHaveBeenCalled();
+
+      // Advance past suppression expiry, then click spine normally -> must open book!
+      act(() => {
+        vi.advanceTimersByTime(900);
+        spineB.click();
+      });
+      expect(onOpenBook).toHaveBeenCalledTimes(1);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('cancels BookOpenTransition overlay if chapter loading fails in App (Important #9)', async () => {
+    const { importRwmIntoDb, deleteBook } = await import('../lib/db');
+    localStorage.setItem('rwm_preload_initialized', '1');
+    await deleteBook('corrupt-book');
+    // Import a book whose manifest claims c1 exists, but chapters map omits c1
+    await importRwmIntoDb({
+      manifest: {
+        schemaVersion: '1.0',
+        bookId: 'corrupt-book',
+        title: '缺章测试书',
+        author: '测试',
+        chapters: [{ id: 'missing-c1', title: '第一章', order: 1, wordCount: 500, hasRecap: false }],
+      },
+      chapters: {},
+      assets: {},
+    });
+
+    const mounted = mount(React.createElement(App));
+    try {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      const spine = mounted.container.querySelector<HTMLButtonElement>('[data-spine-book-id="corrupt-book"]');
+      expect(spine).not.toBeNull();
+
+      await act(async () => {
+        spine!.click();
+        await new Promise((r) => setTimeout(r, 40));
+      });
+
+      // Transition overlay must have been canceled cleanly when chapter was missing
+      expect(mounted.container.querySelector('.rwm-asmr-overlay')).toBeNull();
+      expect(mounted.container.textContent).toContain('无法读取《缺章测试书》的章节内容');
+    } finally {
+      mounted.unmount();
+      await deleteBook('corrupt-book');
+      localStorage.removeItem('rwm_preload_initialized');
+    }
+  });
 });

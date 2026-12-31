@@ -34,8 +34,8 @@ function mount(element: React.ReactElement) {
 const SAMPLE_ANNOTATION: RwmAnnotation = {
   id: 'ann-1',
   blockId: 'b1',
-  startOffset: 6,
-  endOffset: 18,
+  startOffset: 5,
+  endOffset: 21,
   exactQuote: '道可道，非常道。名可名，非常名。',
   layer1Title: '💡 语言的边界',
   layer1: '真正能被说死的定义，往往已经偏离了流动的本质。',
@@ -312,5 +312,119 @@ describe('Clipboard, SelectionActionBar, TuckedSlip & ReaderView selection', () 
     const hydrated = await getSettings();
     expect(hydrated.bookOpenAnimation).toBe(true);
     expect(hydrated.fontSize).toBe(18);
+  });
+
+  it('preserves desktop mouse drag-to-select across trailing click and does not open annotated slip on drag (Critical #1)', () => {
+    vi.useFakeTimers();
+    const mounted = mount(
+      React.createElement(ReaderView, {
+        book: SAMPLE_BOOK,
+        chapter: SAMPLE_CHAPTER,
+        chapterIndex: 0,
+        totalChapters: 1,
+        settings: { ...DEFAULT_READER_SETTINGS, spreadMode: 'scroll' },
+        bookmarks: [],
+        onUpdateSettings: vi.fn(),
+        onProgressChange: vi.fn(),
+        onNavigateChapter: vi.fn(),
+        onToggleDogEar: vi.fn(),
+        onOpenToc: vi.fn(),
+        onRequestQuoteCard: vi.fn(),
+        onBackToShelf: vi.fn(),
+      }),
+    );
+
+    try {
+      const surface = mounted.container.querySelector<HTMLElement>('.rwm-book-surface')!;
+      const annSpan = mounted.container.querySelector<HTMLElement>('[data-annotation-id="ann-1"]')!;
+      const annText = annSpan.firstChild!;
+
+      // User starts mouse drag inside annotated span (no prior selection)
+      act(() => {
+        annSpan.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 40, clientY: 120 }));
+      });
+      const range = document.createRange();
+      range.setStart(annText, 0);
+      range.setEnd(annText, 4);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      // Browser fires pointerup + trailing click right after drag ends
+      act(() => {
+        annSpan.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 120, clientY: 120 }));
+        annSpan.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 120 }));
+        document.dispatchEvent(new Event('selectionchange'));
+        vi.advanceTimersByTime(160);
+      });
+
+      // Selection must survive trailing click, SelectionActionBar must mount, and slip must NOT pop open
+      expect(window.getSelection()?.toString()).toBe('道可道，');
+      expect(mounted.container.querySelector('.rwm-selection-bar')).not.toBeNull();
+      expect(mounted.container.querySelector('[data-slip-id="ann-1"]')).toBeNull();
+
+      // Now a plain click (<= 6px movement while selection already existed at pointerdown) clears selection
+      act(() => {
+        surface.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }));
+        surface.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 201, clientY: 200 }));
+        surface.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 201, clientY: 200 }));
+      });
+      expect(mounted.container.querySelector('.rwm-selection-bar')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      mounted.unmount();
+    }
+  });
+
+  it('clears SelectionActionBar and stops capturing Escape when overlayOpen is true (Important #2)', () => {
+    vi.useFakeTimers();
+    const baseProps = {
+      book: SAMPLE_BOOK,
+      chapter: SAMPLE_CHAPTER,
+      chapterIndex: 0,
+      totalChapters: 1,
+      settings: { ...DEFAULT_READER_SETTINGS, spreadMode: 'scroll' as const },
+      bookmarks: [],
+      onUpdateSettings: vi.fn(),
+      onProgressChange: vi.fn(),
+      onNavigateChapter: vi.fn(),
+      onToggleDogEar: vi.fn(),
+      onOpenToc: vi.fn(),
+      onRequestQuoteCard: vi.fn(),
+      onBackToShelf: vi.fn(),
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(React.createElement(ReaderView, { ...baseProps, overlayOpen: false })));
+
+    try {
+      const para = container.querySelector<HTMLElement>('[data-block-id="b1"]')!;
+      const walker = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode()!;
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 4);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      act(() => {
+        document.dispatchEvent(new Event('selectionchange'));
+        vi.advanceTimersByTime(160);
+      });
+      expect(container.querySelector('.rwm-selection-bar')).not.toBeNull();
+
+      // Opening an overlay must dismiss SelectionActionBar so Escape reaches the overlay
+      act(() => root.render(React.createElement(ReaderView, { ...baseProps, overlayOpen: true })));
+      expect(container.querySelector('.rwm-selection-bar')).toBeNull();
+
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+      act(() => window.dispatchEvent(esc));
+      expect(esc.defaultPrevented).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      act(() => root.unmount());
+      container.remove();
+    }
   });
 });

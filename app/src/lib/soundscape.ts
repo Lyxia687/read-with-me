@@ -137,6 +137,8 @@ export class SoundscapeEngine {
   private pinkBuffer: AudioBuffer | null = null;
   private brownBuffer: AudioBuffer | null = null;
   private tracks = new Map<SoundTrackId, TrackRuntime>();
+  private pendingDisposeTimers = new Map<SoundTrackId, ReturnType<typeof setTimeout>>();
+  private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<(state: SoundscapeState) => void>();
   private sleepFadeTimer: ReturnType<typeof setTimeout> | null = null;
   private sleepEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -471,24 +473,58 @@ export class SoundscapeEngine {
     };
   }
 
+  private cancelSuspendTimer(): void {
+    if (this.suspendTimer !== null) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+  }
+
+  private cancelTrackDispose(id: SoundTrackId): void {
+    const timer = this.pendingDisposeTimers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.pendingDisposeTimers.delete(id);
+    }
+  }
+
+  private scheduleTrackDispose(id: SoundTrackId, rt: TrackRuntime): void {
+    if (this.pendingDisposeTimers.has(id)) return;
+    const timer = setTimeout(() => {
+      this.pendingDisposeTimers.delete(id);
+      if (this.tracks.get(id) === rt && this.state.levels[id] <= 0) {
+        rt.dispose();
+        this.tracks.delete(id);
+      }
+    }, 900);
+    this.pendingDisposeTimers.set(id, timer);
+  }
+
   private syncAudioGraph(): void {
     const anyNonZero = SOUND_TRACKS.some((t) => this.state.levels[t.id] > 0);
     if (!this.state.masterActive || !anyNonZero) {
       if (this.ctx && this.masterGain) {
         const now = this.ctx.currentTime;
         this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.28);
+        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.25);
+        this.cancelSuspendTimer();
+        this.suspendTimer = setTimeout(() => {
+          this.suspendTimer = null;
+          if (!this.disposed && this.ctx && !this.state.masterActive) {
+            void this.ctx.suspend().catch(() => {});
+          }
+        }, 950);
       }
-      // Dispose zeroed tracks cleanly to save CPU/battery.
+      // Schedule deferred disposal for zeroed tracks after fade-out completes
       for (const [id, rt] of this.tracks.entries()) {
         if (this.state.levels[id] <= 0) {
-          rt.dispose();
-          this.tracks.delete(id);
+          this.scheduleTrackDispose(id, rt);
         }
       }
       return;
     }
 
+    this.cancelSuspendTimer();
     const ctx = this.ensureAudio();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
@@ -499,13 +535,15 @@ export class SoundscapeEngine {
       const level = this.state.levels[track.id];
       const existing = this.tracks.get(track.id);
       if (level > 0) {
+        this.cancelTrackDispose(track.id);
         const rt = existing ?? this.startTrackNodes(track.id, ctx);
         if (!existing) this.tracks.set(track.id, rt);
+        rt.gain.gain.cancelScheduledValues(now);
         rt.gain.gain.setTargetAtTime(level * 0.68, now, 0.32);
       } else if (existing) {
+        existing.gain.gain.cancelScheduledValues(now);
         existing.gain.gain.setTargetAtTime(0.0001, now, 0.22);
-        existing.dispose();
-        this.tracks.delete(track.id);
+        this.scheduleTrackDispose(track.id, existing);
       }
     }
   }
@@ -699,6 +737,11 @@ export class SoundscapeEngine {
   dispose(): void {
     this.disposed = true;
     this.clearSleepTimers();
+    this.cancelSuspendTimer();
+    for (const timer of this.pendingDisposeTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingDisposeTimers.clear();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }

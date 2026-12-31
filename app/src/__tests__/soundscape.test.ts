@@ -308,4 +308,53 @@ describe('SoundscapeEngine & SoundscapeSheet', () => {
       engine.dispose();
     }
   });
+
+  it('suspends AudioContext after fade-out when paused or sleep timer expires (Important #3)', () => {
+    const mock = createMockAudioContext();
+    const engine = new SoundscapeEngine({
+      createAudioContext: () => mock.ctx,
+      storageKey: STORAGE_KEY,
+    });
+
+    engine.applyPreset('rain-pine');
+    expect(mock.spy.suspend).not.toHaveBeenCalled();
+
+    engine.setMasterActive(false);
+    // Still fading immediately after pause
+    expect(mock.spy.suspend).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1200);
+    expect(mock.spy.suspend).toHaveBeenCalledTimes(1);
+
+    // Resuming cancels any pending suspend
+    engine.setMasterActive(true);
+    engine.setMasterActive(false);
+    vi.advanceTimersByTime(300);
+    engine.setMasterActive(true);
+    vi.advanceTimersByTime(1200);
+    expect(mock.spy.suspend).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
+
+  it('defers track node disposal until after fade-out ramp to prevent audio clicks (Important #4)', () => {
+    const mock = createMockAudioContext();
+    const engine = new SoundscapeEngine({
+      createAudioContext: () => mock.ctx,
+      storageKey: STORAGE_KEY,
+    });
+
+    engine.setTrackLevel('rain', 0.6);
+    const rainSource = mock.spy.createBufferSource.mock.results[0].value;
+    expect(rainSource.stop).not.toHaveBeenCalled();
+
+    // Turning rain off must NOT synchronously stop the buffer source on the same tick
+    engine.setTrackLevel('rain', 0);
+    expect(rainSource.stop).not.toHaveBeenCalled();
+
+    // After fade-out window, node stops and cleans up
+    vi.advanceTimersByTime(1100);
+    expect(rainSource.stop).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
 });

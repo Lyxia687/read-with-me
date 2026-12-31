@@ -224,24 +224,42 @@ export const App: React.FC<AppProps> = ({
       });
     }
 
-    const [savedProgress, savedBookmarks, savedGuidebook] = await Promise.all([
-      getProgress(book.bookId),
-      listDogEars(book.bookId),
-      book.hasGuidebook ? getGuidebook(book.bookId) : Promise.resolve(null),
-      // Measure text once with the bundled typeface, including on a cold start.
-      document.fonts?.load('17px "Rwm Serif"').catch(() => undefined),
-    ]);
+    let chapter: RwmChapter | null = null;
+    let savedProgress: ReadingProgress | null = null;
+    let savedBookmarks: DogEarBookmark[] = [];
+    let savedGuidebook: RwmGuidebook | null = null;
 
-    const targetChapterId =
-      savedProgress &&
-      orderedChapters.some((ch) => ch.id === savedProgress.chapterId)
-        ? savedProgress.chapterId
-        : orderedChapters[0].id;
+    try {
+      const [prog, bms, guide] = await Promise.all([
+        getProgress(book.bookId),
+        listDogEars(book.bookId),
+        book.hasGuidebook ? getGuidebook(book.bookId) : Promise.resolve(null),
+        // Measure text once with the bundled typeface, including on a cold start.
+        document.fonts?.load('17px "Rwm Serif"').catch(() => undefined),
+      ]);
+      savedProgress = prog;
+      savedBookmarks = bms;
+      savedGuidebook = guide;
 
-    const chapter = await getChapter(book.bookId, targetChapterId);
-    if (seq !== openSeqRef.current) return;
+      const targetChapterId =
+        savedProgress &&
+        orderedChapters.some((ch) => ch.id === savedProgress!.chapterId)
+          ? savedProgress.chapterId
+          : orderedChapters[0].id;
+
+      chapter = await getChapter(book.bookId, targetChapterId);
+    } catch (err) {
+      if (allowAsmr) setTransitionReq(null);
+      throw err;
+    }
+
+    if (seq !== openSeqRef.current) {
+      if (allowAsmr) setTransitionReq(null);
+      return;
+    }
 
     if (!chapter) {
+      if (allowAsmr) setTransitionReq(null);
       setNotice({
         type: 'error',
         message: `无法读取《${book.manifest.title}》的章节内容，请尝试重新导入伴读包。`,

@@ -207,6 +207,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   useLayoutEffect(() => { progressHandlerRef.current = onProgressChange; }, [onProgressChange]);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDownInfoRef = useRef<{ x: number; y: number; hadSelection: boolean } | null>(null);
+  const lastPointerGestureRef = useRef<{ dragged: boolean; hadSelection: boolean; time: number } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
 
   const triggerCurlAnimation = useCallback((dir: 'next' | 'prev' | null) => {
@@ -774,6 +776,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   }, []);
 
+  // Dismiss SelectionActionBar whenever any drawer, modal, or soundscape sheet opens
+  useEffect(() => {
+    if (overlayOpen) {
+      clearTextSelection();
+    }
+  }, [overlayOpen, clearTextSelection]);
+
   // Track free text selection inside the reading body (debounced ~120ms)
   useEffect(() => {
     let timer: number | null = null;
@@ -894,10 +903,51 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     [armClickSuppression, goNextSpread, goPrevSpread],
   );
 
+  const handleSurfacePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const hasSel = Boolean(
+        activeSelection || window.getSelection?.()?.toString().trim(),
+      );
+      pointerDownInfoRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        hadSelection: hasSel,
+      };
+      lastPointerGestureRef.current = null;
+    },
+    [activeSelection],
+  );
+
+  const handleSurfacePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const down = pointerDownInfoRef.current;
+      pointerDownInfoRef.current = null;
+      if (!down) return;
+      const dragged =
+        Math.abs(e.clientX - down.x) > 6 || Math.abs(e.clientY - down.y) > 6;
+      lastPointerGestureRef.current = {
+        dragged,
+        hadSelection: down.hadSelection,
+        time: Date.now(),
+      };
+    },
+    [],
+  );
+
+  const isFreshSelectionDrag = useCallback((): boolean => {
+    const gesture = lastPointerGestureRef.current;
+    lastPointerGestureRef.current = null;
+    if (!gesture || Date.now() - gesture.time > 400) return false;
+    const hasSelectionNow = Boolean(window.getSelection?.()?.toString().trim());
+    return gesture.dragged || (!gesture.hadSelection && hasSelectionNow);
+  }, []);
+
   // Left 25% / Middle 50% / Right 25% reading stage tap handler
   const handleSurfaceClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (consumeClickSuppression()) {
+      const isDrag = isFreshSelectionDrag();
+      pointerDownInfoRef.current = null;
+      if (isDrag || consumeClickSuppression()) {
         return;
       }
 
@@ -923,7 +973,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         setChromeOpen((open) => !open);
       }
     },
-    [activeSelection, clearTextSelection, continuous, consumeClickSuppression, goNextSpread, goPrevSpread, viewport.viewportWidth],
+    [
+      activeSelection,
+      clearTextSelection,
+      consumeClickSuppression,
+      continuous,
+      goNextSpread,
+      goPrevSpread,
+      isFreshSelectionDrag,
+      viewport.viewportWidth,
+    ],
   );
 
   const hasTitleHeading = chapter.blocks[0]?.type === 'heading' &&
@@ -1031,10 +1090,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {/* Reading surface */}
       <div
         className="rwm-book-surface"
+        onPointerDown={handleSurfacePointerDown}
+        onPointerUp={handleSurfacePointerUp}
+        onPointerCancel={() => { pointerDownInfoRef.current = null; lastPointerGestureRef.current = null; }}
         onClick={handleSurfaceClick}
         onTouchStart={continuous ? undefined : handleTouchStart}
         onTouchEnd={continuous ? undefined : handleTouchEnd}
-        onTouchCancel={() => { touchStartRef.current = null; }}
+        onTouchCancel={() => { touchStartRef.current = null; pointerDownInfoRef.current = null; lastPointerGestureRef.current = null; }}
       >
         <div className="rwm-running-header">
           <button type="button" className="rwm-running-menu" aria-label="阅读菜单"
@@ -1162,7 +1224,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                       aria-expanded={ann ? open : undefined}
                       onClick={ann ? (e) => {
                         e.stopPropagation();
-                        if (!consumeClickSuppression()) handleToggleAnnotation(ann);
+                        const isDrag = isFreshSelectionDrag();
+                        pointerDownInfoRef.current = null;
+                        if (isDrag || consumeClickSuppression()) return;
+                        if (activeSelection || window.getSelection?.()?.toString().trim()) {
+                          clearTextSelection();
+                          return;
+                        }
+                        handleToggleAnnotation(ann);
                       } : undefined}
                       onKeyDown={ann ? (e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -1255,7 +1324,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
       {/* Free-selection action bar (Copy vs Copy+Note vs Quote Card) */}
       <SelectionActionBar
-        selection={activeSelection}
+        selection={overlayOpen ? null : activeSelection}
         onCopyText={handleCopySelectedText}
         onCopyWithNote={activeSelection?.annotation ? handleCopySelectedWithNote : undefined}
         onCreateQuoteCard={handleCreateSelectedQuoteCard}

@@ -54,6 +54,20 @@ export const BookSpineShelf: React.FC<BookSpineShelfProps> = ({
   const holdTimerRef = useRef<number | null>(null);
   const holdOriginRef = useRef<{ x: number; y: number } | null>(null);
   const suppressClickIdRef = useRef<string | null>(null);
+  const suppressTimerRef = useRef<number | null>(null);
+
+  const armClickSuppression = (bookId: string) => {
+    suppressClickIdRef.current = bookId;
+    if (suppressTimerRef.current !== null) {
+      window.clearTimeout(suppressTimerRef.current);
+    }
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressTimerRef.current = null;
+      if (suppressClickIdRef.current === bookId) {
+        suppressClickIdRef.current = null;
+      }
+    }, 750);
+  };
 
   const clearHold = () => {
     if (holdTimerRef.current !== null) {
@@ -63,7 +77,15 @@ export const BookSpineShelf: React.FC<BookSpineShelfProps> = ({
     holdOriginRef.current = null;
   };
 
-  useEffect(() => () => clearHold(), []);
+  useEffect(
+    () => () => {
+      clearHold();
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const tiers = useMemo(() => {
     const perTier = Math.max(2, columnsPerTier);
@@ -117,7 +139,7 @@ export const BookSpineShelf: React.FC<BookSpineShelfProps> = ({
                       holdTimerRef.current = window.setTimeout(() => {
                         holdTimerRef.current = null;
                         holdOriginRef.current = null;
-                        suppressClickIdRef.current = book.bookId;
+                        armClickSuppression(book.bookId);
                         onLongPressBook(book);
                       }, LONG_PRESS_MS);
                     }}
@@ -134,7 +156,7 @@ export const BookSpineShelf: React.FC<BookSpineShelfProps> = ({
                     onContextMenu={(e) => {
                       e.preventDefault();
                       clearHold();
-                      suppressClickIdRef.current = book.bookId;
+                      armClickSuppression(book.bookId);
                       onLongPressBook(book);
                     }}
                     onClick={() => {

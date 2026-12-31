@@ -1214,6 +1214,7 @@ svg.lucide { flex: none; stroke-width: 1.7; }
   position: relative;
   min-height: 100dvh;
   width: 100%;
+  padding: 0;
   overflow-x: hidden;
   isolation: isolate;
   background: var(--desk-bg);
@@ -2043,6 +2044,7 @@ svg.lucide { flex: none; stroke-width: 1.7; }
 
 .rwm-book-spine {
   position: relative;
+  flex: none;
   border: 0;
   border-radius: 4px 4px 1px 1px;
   padding: 13px 4px 10px;
