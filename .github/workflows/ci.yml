@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/read-with-me]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-toolchain:
+    name: Python EPUB & RWM Toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+      - name: Run toolchain and public-domain RWM tests
+        run: python -m pytest tools/tests -v
+
+  web-reader:
+    name: Web Reader & TypeScript Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: app/package-lock.json
+      - name: Install dependencies
+        run: npm --prefix app ci
+      - name: Typecheck
+        run: npx --prefix app tsc -p app/tsconfig.json --noEmit
+      - name: Run Vitest suite
+        run: npm --prefix app test -- --run
+      - name: Build production web bundle
+        run: npm --prefix app run build

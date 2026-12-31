@@ -1,0 +1,20 @@
+{
+  "batchId": "batch_05",
+  "chapterId": "ch001",
+  "chapterTitle": "上篇 · 道经",
+  "sectionCount": 1,
+  "charCount": 61,
+  "blocks": [
+    {
+      "type": "heading",
+      "id": "ch001-b0074",
+      "text": "37",
+      "level": 2
+    },
+    {
+      "type": "paragraph",
+      "id": "ch001-b0075",
+      "text": "道常无为而无不为。侯王若能守之，万物将自化。化而欲作，吾将镇之以无名之朴。无名之朴，夫亦将无欲。不欲以静，天下将自定。"
+    }
+  ]
+}

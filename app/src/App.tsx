@@ -1,0 +1,624 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnchorDetail,
+  DogEarBookmark,
+  QuoteCardRequest,
+  ReaderSettings,
+  ReadingProgress,
+  RwmChapter,
+  RwmGuidebook,
+  StoredBookSummary,
+} from './types/rwm';
+import {
+  DEFAULT_READER_SETTINGS,
+  deleteBook,
+  getAssetUrl,
+  getChapter,
+  getGuidebook,
+  getProgress,
+  getSettings,
+  importRwmIntoDb,
+  listBooks,
+  listDogEars,
+  saveProgress,
+  saveSettings,
+  toggleDogEar,
+  type ToggleDogEarInput,
+} from './lib/db';
+import { MAX_IMPORT_BYTES, parseRwmArchive } from './lib/rwmArchive';
+import { initNativeImportBridge, registerHardwareBackHandler, setReadingFullscreen, syncSystemBarStyle } from './lib/nativeBridge';
+import { BookshelfView, type BookshelfNotice, type ReadingPanel } from './components/BookshelfView';
+import { ReaderView } from './components/ReaderView';
+import { GuidebookDrawer } from './components/GuidebookDrawer';
+import { TocBookmarkDrawer } from './components/TocBookmarkDrawer';
+import { QuoteCardModal } from './components/QuoteCardModal';
+import './styles/book-themes.css';
+import './styles/app-shell.css';
+
+const PRELOAD_FLAG_KEY = 'rwm_preload_initialized';
+const PRELOAD_BOOK_URL = './preloaded/tao-te-ching.rwm';
+
+export interface AppProps {
+  /**
+   * Optional custom PNG saver hook for native gallery export (Task 9 Capacitor MediaStore bridge).
+   */
+  onSaveQuotePng?: (dataUrl: string, filename: string) => Promise<void>;
+  /**
+   * Optional registration hook exposing `importRwmBytes` to native intent listeners (Task 9).
+   */
+  onRegisterImportHandler?: (
+    handler: (
+      bytes: Uint8Array,
+      sourceName?: string,
+    ) => Promise<StoredBookSummary | null>,
+  ) => void;
+}
+
+function readPreloadFlag(): boolean {
+  try {
+    return window.localStorage.getItem(PRELOAD_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePreloadFlag(): void {
+  try {
+    window.localStorage.setItem(PRELOAD_FLAG_KEY, '1');
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
+
+async function fetchPreloadedRwmBytes(): Promise<Uint8Array> {
+  const response = await fetch(PRELOAD_BOOK_URL);
+  if (!response.ok) {
+    throw new Error(`无法加载预置藏书（HTTP ${response.status}）。`);
+  }
+  const buffer = await response.arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+export const App: React.FC<AppProps> = ({
+  onSaveQuotePng,
+  onRegisterImportHandler,
+}) => {
+  const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
+  const [books, setBooks] = useState<StoredBookSummary[]>([]);
+  const [progressMap, setProgressMap] = useState<Record<string, ReadingProgress>>({});
+  const [bookmarkCountMap, setBookmarkCountMap] = useState<Record<string, number>>({});
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(true);
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [notice, setNotice] = useState<BookshelfNotice | null>(null);
+
+  // Active reader state
+  const [activeBook, setActiveBook] = useState<StoredBookSummary | null>(null);
+  const [activeChapter, setActiveChapter] = useState<RwmChapter | null>(null);
+  const [activeGuidebook, setActiveGuidebook] = useState<RwmGuidebook | null>(null);
+  const [activeBookmarks, setActiveBookmarks] = useState<DogEarBookmark[]>([]);
+  const [readerTarget, setReaderTarget] = useState<AnchorDetail & {
+    anchorBlockId: string | null;
+    navigationId?: number;
+    pageRatio: number;
+  }>({ anchorBlockId: null, pageRatio: 0 });
+
+  const isReading = Boolean(activeBook && activeChapter);
+  useEffect(() => {
+    if (!isReading) return;
+    setReadingFullscreen(true);
+    return () => setReadingFullscreen(false);
+  }, [isReading]);
+
+  // Drawers & Modals
+  const [tocTab, setTocTab] = useState<'toc' | 'bookmarks'>('toc');
+  const [tocOpen, setTocOpen] = useState(false);
+  const [guidebookOpen, setGuidebookOpen] = useState(false);
+  const [quoteRequest, setQuoteRequest] = useState<QuoteCardRequest | null>(null);
+
+  const openSeqRef = useRef(0);
+  const activeBookRef = useRef<StoredBookSummary | null>(null);
+
+  useEffect(() => {
+    activeBookRef.current = activeBook;
+  }, [activeBook]);
+
+  useEffect(() => {
+    syncSystemBarStyle(settings.theme);
+  }, [settings.theme]);
+
+  // One cancelable event lets the topmost dialog, reading controls or book
+  // handle Back. Only an unhandled press on the shelf minimizes the activity.
+  useEffect(() => registerHardwareBackHandler(() =>
+    !window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
+  ), []);
+
+  const refreshLibraryState = useCallback(async (): Promise<StoredBookSummary[]> => {
+    const storedBooks = await listBooks();
+    const nextProgress: Record<string, ReadingProgress> = {};
+    const nextCounts: Record<string, number> = {};
+
+    await Promise.all(
+      storedBooks.map(async (b) => {
+        const [prog, bms] = await Promise.all([
+          getProgress(b.bookId),
+          listDogEars(b.bookId),
+        ]);
+        if (prog) {
+          nextProgress[b.bookId] = prog;
+        }
+        nextCounts[b.bookId] = bms.length;
+      }),
+    );
+
+    setBooks(storedBooks);
+    setProgressMap(nextProgress);
+    setBookmarkCountMap(nextCounts);
+    return storedBooks;
+  }, []);
+
+  const reportStorageError = useCallback(() => {
+    setNotice({ type: 'error', message: '无法读写本地书架，请检查存储空间后重试。' });
+  }, []);
+
+  const openBook = useCallback(async (book: StoredBookSummary, panel?: ReadingPanel) => {
+    const seq = ++openSeqRef.current;
+    const orderedChapters = [...(book.manifest.chapters ?? [])].sort(
+      (a, b) => a.order - b.order,
+    );
+    if (orderedChapters.length === 0) {
+      setNotice({
+        type: 'error',
+        message: `《${book.manifest.title}》缺少可阅读的章节内容。`,
+      });
+      return;
+    }
+
+    const [savedProgress, savedBookmarks, savedGuidebook] = await Promise.all([
+      getProgress(book.bookId),
+      listDogEars(book.bookId),
+      book.hasGuidebook ? getGuidebook(book.bookId) : Promise.resolve(null),
+      // Measure text once with the bundled typeface, including on a cold start.
+      document.fonts?.load('17px "Rwm Serif"').catch(() => undefined),
+    ]);
+
+    const targetChapterId =
+      savedProgress &&
+      orderedChapters.some((ch) => ch.id === savedProgress.chapterId)
+        ? savedProgress.chapterId
+        : orderedChapters[0].id;
+
+    const chapter = await getChapter(book.bookId, targetChapterId);
+    if (seq !== openSeqRef.current) return;
+
+    if (!chapter) {
+      setNotice({
+        type: 'error',
+        message: `无法读取《${book.manifest.title}》的章节内容，请尝试重新导入伴读包。`,
+      });
+      return;
+    }
+
+    const saved = savedProgress?.chapterId === chapter.id ? savedProgress : null;
+    const initialAnchor = saved?.anchorBlockId ?? null;
+    const initialRatio = saved?.pageRatio ?? 0;
+    const detail = {
+      anchorOffset: saved?.anchorOffset, anchorSubSpreadRatio: saved?.anchorSubSpreadRatio,
+      scrollState: saved?.scrollState,
+    };
+    const touchedProgress: ReadingProgress = {
+      bookId: book.bookId,
+      chapterId: chapter.id,
+      anchorBlockId: initialAnchor ?? chapter.blocks[0]?.id ?? null,
+      ...detail,
+      pageRatio: initialRatio,
+      updatedAt: Date.now(),
+    };
+
+    setActiveBook(book);
+    setActiveChapter(chapter);
+    setActiveGuidebook(savedGuidebook);
+    setActiveBookmarks(savedBookmarks);
+    setReaderTarget({
+      navigationId: seq,
+      anchorBlockId: initialAnchor,
+      ...detail,
+      pageRatio: initialRatio,
+    });
+    setProgressMap((prev) => ({ ...prev, [book.bookId]: touchedProgress }));
+    void saveProgress(touchedProgress).catch(reportStorageError);
+    setTocTab(panel === 'bookmarks' ? 'bookmarks' : 'toc');
+    setTocOpen(panel === 'toc' || panel === 'bookmarks');
+    setGuidebookOpen(panel === 'guide' && Boolean(savedGuidebook?.sections.length));
+    setQuoteRequest(null);
+    setNotice(null);
+  }, [reportStorageError]);
+
+  /**
+   * Core raw-byte `.rwm` / `.rwm.zip` import pipeline.
+   * Cleanly decoupled from `<input type="file">` so Task 9's WeChat / File-Manager
+   * Android intent listener can feed raw bytes directly into this handler.
+   */
+  const importRwmBytes = useCallback(
+    async (
+      bytes: Uint8Array,
+      sourceName?: string,
+      openAfterImport = false,
+    ): Promise<StoredBookSummary | null> => {
+      setIsImporting(true);
+      setNotice(null);
+      try {
+        const pkg = parseRwmArchive(bytes);
+        const summary = await importRwmIntoDb(pkg);
+        await refreshLibraryState();
+
+        if (openAfterImport || activeBookRef.current?.bookId === summary.bookId) {
+          await openBook(summary);
+          return summary;
+        }
+        setNotice({
+          type: 'info',
+          message: `已导入《${summary.manifest.title}》`,
+          actionLabel: '立即阅读',
+          onAction: () => {
+            void openBook(summary).catch(reportStorageError);
+          },
+        });
+        return summary;
+      } catch (err) {
+        const reason =
+          err instanceof Error
+            ? err.message
+            : '导入伴读包失败，请确认文件完整无损。';
+        const prefix =
+          sourceName && !reason.includes(sourceName) ? `「${sourceName}」` : '';
+        setNotice({
+          type: 'error',
+          message: `${prefix}${reason}`,
+        });
+        return null;
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [openBook, refreshLibraryState, reportStorageError],
+  );
+
+  // Expose importRwmBytes to optional native integration hook (Task 9)
+  useEffect(() => {
+    onRegisterImportHandler?.(importRwmBytes);
+  }, [importRwmBytes, onRegisterImportHandler]);
+
+  // Listen for WeChat / HarmonyOS File Manager `.rwm` intents on Capacitor Android
+  useEffect(() => {
+    if (isBootstrapping) return;
+    return initNativeImportBridge(
+      (bytes, sourceName) => importRwmBytes(bytes, sourceName, true),
+      {
+        onError: (message, sourceName) => {
+          const prefix =
+            sourceName && !message.includes(sourceName) ? `「${sourceName}」` : '';
+          setNotice({
+            type: 'error',
+            message: `${prefix}${message}`,
+          });
+        },
+      },
+    );
+  }, [importRwmBytes, isBootstrapping]);
+
+  // First-launch bootstrap: load settings, bookshelf, and auto-import preloaded book when empty
+  useEffect(() => {
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      setIsBootstrapping(true);
+      try {
+        const [loadedSettings, initialBooks] = await Promise.all([
+          getSettings(),
+          refreshLibraryState(),
+        ]);
+        if (cancelled) return;
+        setSettings(loadedSettings);
+
+        if (initialBooks.length === 0 && !readPreloadFlag()) {
+          try {
+            const bytes = await fetchPreloadedRwmBytes();
+            if (cancelled) return;
+            const pkg = parseRwmArchive(bytes);
+            await importRwmIntoDb(pkg);
+            writePreloadFlag();
+            if (!cancelled) {
+              await refreshLibraryState();
+            }
+          } catch (preloadErr) {
+            if (!cancelled) {
+              setNotice({
+                type: 'error',
+                message:
+                  preloadErr instanceof Error
+                    ? preloadErr.message
+                    : '首次载入预置藏书失败，您可以手动点击“恢复预置藏书”或导入本地伴读包。',
+              });
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) setNotice({ type: 'error', message: '无法读取本地书架，请检查可用存储空间后重试。' });
+      } finally {
+        if (!cancelled) {
+          setIsBootstrapping(false);
+        }
+      }
+    };
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshLibraryState]);
+
+  const handleUpdateSettings = useCallback((next: ReaderSettings) => {
+    setSettings(next);
+    void saveSettings(next).catch(reportStorageError);
+  }, [reportStorageError]);
+
+  const handleChangeTheme = useCallback((theme: ReaderSettings['theme']) => {
+    handleUpdateSettings({ ...settings, theme });
+  }, [settings, handleUpdateSettings]);
+
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      try {
+        if (file.size > MAX_IMPORT_BYTES) {
+          setNotice({ type: 'error', message: '文件体积超过 50 MB，无法导入。' });
+          return;
+        }
+        const buffer = await file.arrayBuffer();
+        await importRwmBytes(new Uint8Array(buffer), file.name);
+      } catch {
+        setNotice({
+          type: 'error',
+          message: `无法读取文件「${file.name}」，请重试。`,
+        });
+      }
+    },
+    [importRwmBytes],
+  );
+
+  const handleRestorePreloaded = useCallback(async () => {
+    setIsImporting(true);
+    setNotice(null);
+    try {
+      const bytes = await fetchPreloadedRwmBytes();
+      const summary = await importRwmBytes(bytes);
+      if (summary) {
+        writePreloadFlag();
+        setNotice({
+          type: 'info',
+          message: `已恢复预置藏书《${summary.manifest.title}》`,
+          actionLabel: '开始阅读',
+          onAction: () => {
+            void openBook(summary).catch(reportStorageError);
+          },
+        });
+      }
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : '恢复预置藏书失败，请检查应用资源完整性。',
+      });
+    } finally {
+      setIsImporting(false);
+    }
+  }, [importRwmBytes, openBook, reportStorageError]);
+
+  const handleDeleteBook = useCallback(
+    async (bookId: string) => {
+      await deleteBook(bookId);
+      if (activeBookRef.current?.bookId === bookId) {
+        setActiveBook(null);
+        setActiveChapter(null);
+        setActiveGuidebook(null);
+        setActiveBookmarks([]);
+      }
+      await refreshLibraryState();
+    },
+    [refreshLibraryState],
+  );
+
+  const handleProgressChange = useCallback(
+    (progress: Omit<ReadingProgress, 'bookId' | 'updatedAt'>) => {
+      if (!activeBook) return;
+      const record = { ...progress, bookId: activeBook.bookId, updatedAt: Date.now() };
+      setProgressMap((prev) => ({ ...prev, [record.bookId]: record }));
+      void saveProgress(record).catch(reportStorageError);
+    },
+    [activeBook, reportStorageError],
+  );
+
+  const handleNavigateChapter = useCallback(
+    async (targetChapterId: string, goToEnd = false, targetBlockId?: string, detail?: AnchorDetail) => {
+      if (!activeBook) return;
+      const seq = ++openSeqRef.current;
+      const nextChapter = await getChapter(activeBook.bookId, targetChapterId);
+      if (seq !== openSeqRef.current) return;
+      if (!nextChapter) {
+        setNotice({ type: 'error', message: '这本书中已找不到对应章节。' });
+        return;
+      }
+      const target = {
+        anchorBlockId: targetBlockId ?? null,
+        anchorOffset: detail?.anchorOffset,
+        anchorSubSpreadRatio: detail?.anchorSubSpreadRatio,
+        scrollState: detail?.scrollState,
+        pageRatio: goToEnd ? 1 : 0,
+      };
+      setActiveChapter(nextChapter);
+      setReaderTarget({ ...target, navigationId: seq });
+      // The reader resolves the actual page ratio after measuring the jump.
+      handleProgressChange({ chapterId: nextChapter.id, ...target });
+    },
+    [activeBook, handleProgressChange],
+  );
+
+  const handleToggleDogEar = useCallback(
+    async (payload: Omit<ToggleDogEarInput, 'bookId'>) => {
+      if (!activeBook) return;
+      const result = await toggleDogEar({ ...payload, bookId: activeBook.bookId });
+      if (activeBookRef.current?.bookId === activeBook.bookId) setActiveBookmarks(result.bookmarks);
+      setBookmarkCountMap((prev) => ({ ...prev, [activeBook.bookId]: result.bookmarks.length }));
+    },
+    [activeBook],
+  );
+
+  const handleBackToShelf = useCallback(() => {
+    openSeqRef.current += 1;
+    setTocOpen(false);
+    setGuidebookOpen(false);
+    setQuoteRequest(null);
+    setActiveBook(null);
+    setActiveChapter(null);
+    setActiveGuidebook(null);
+    setActiveBookmarks([]);
+  }, []);
+
+  useEffect(() => {
+    if (!activeBook || notice?.type !== 'error') return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setNotice(null);
+    };
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, [activeBook, notice]);
+
+  const orderedActiveChapters = useMemo(() => {
+    if (!activeBook) return [];
+    return [...(activeBook.manifest.chapters ?? [])].sort(
+      (a, b) => a.order - b.order,
+    );
+  }, [activeBook]);
+
+  const activeChapterIndex = useMemo(() => {
+    if (!activeChapter) return 0;
+    const idx = orderedActiveChapters.findIndex((c) => c.id === activeChapter.id);
+    return idx >= 0 ? idx : 0;
+  }, [orderedActiveChapters, activeChapter]);
+
+  const resolveActiveAssetUrl = useCallback(
+    (assetPath: string): Promise<string | null> => {
+      return activeBook ? getAssetUrl(activeBook.bookId, assetPath) : Promise.resolve(null);
+    },
+    [activeBook],
+  );
+
+  const hasUsableGuidebook = Boolean(
+    activeBook?.hasGuidebook &&
+      activeGuidebook &&
+      activeGuidebook.sections.length > 0,
+  );
+
+  return (
+    <div className="rwm-app-shell" data-rwm-theme={settings.theme}>
+      {activeBook && activeChapter ? (
+        <>
+          <ReaderView
+            key={JSON.stringify([activeBook.bookId, activeBook.importedAt, activeChapter.id, readerTarget.navigationId])}
+            overlayOpen={Boolean(tocOpen || guidebookOpen || quoteRequest || notice?.type === 'error')}
+            book={activeBook}
+            chapter={activeChapter}
+            chapterIndex={activeChapterIndex}
+            totalChapters={orderedActiveChapters.length}
+            settings={settings}
+            initialAnchorBlockId={readerTarget.anchorBlockId}
+            initialPageRatio={readerTarget.pageRatio}
+            initialAnchorOffset={readerTarget.anchorOffset}
+            initialSubSpreadRatio={readerTarget.anchorSubSpreadRatio}
+            initialScrollState={readerTarget.scrollState}
+            navigationId={readerTarget.navigationId}
+            bookmarks={activeBookmarks}
+            onUpdateSettings={handleUpdateSettings}
+            onProgressChange={handleProgressChange}
+            onNavigateChapter={(targetChapterId, goToEnd, targetBlockId) =>
+              void handleNavigateChapter(targetChapterId, goToEnd, targetBlockId).catch(reportStorageError)
+            }
+            onToggleDogEar={(payload) => void handleToggleDogEar(payload).catch(reportStorageError)}
+            onOpenToc={() => { setTocTab('toc'); setTocOpen(true); }}
+            onOpenGuidebook={
+              hasUsableGuidebook ? () => setGuidebookOpen(true) : undefined
+            }
+            onRequestQuoteCard={(req) => setQuoteRequest(req)}
+            onBackToShelf={handleBackToShelf}
+            resolveAssetUrl={resolveActiveAssetUrl}
+          />
+
+          {notice?.type === 'error' && (
+            <div className="rwm-reader-notice rwm-status-banner is-error" role="alert">
+              <span>{notice.message}</span>
+              <button type="button" className="rwm-btn-secondary" onClick={() => setNotice(null)}>
+                关闭
+              </button>
+            </div>
+          )}
+
+          <TocBookmarkDrawer
+            isOpen={tocOpen}
+            initialTab={tocTab}
+            bookTitle={activeBook.manifest.title}
+            chapters={orderedActiveChapters}
+            currentChapterId={activeChapter.id}
+            bookmarks={activeBookmarks}
+            onClose={() => setTocOpen(false)}
+            onSelectChapter={(chapterId) =>
+              void handleNavigateChapter(chapterId, false).catch(reportStorageError)
+            }
+            onSelectBookmark={(bm) =>
+              void handleNavigateChapter(bm.chapterId, false, bm.anchorBlockId, bm).catch(reportStorageError)
+            }
+            onDeleteBookmark={(bm) => void handleToggleDogEar(bm).catch(reportStorageError)}
+          />
+
+          {hasUsableGuidebook && (
+            <GuidebookDrawer
+              isOpen={guidebookOpen}
+              bookTitle={activeBook.manifest.title}
+              manifestGuidebookTitle={activeBook.manifest.guidebookTitle}
+              guidebook={activeGuidebook}
+              onClose={() => setGuidebookOpen(false)}
+            />
+          )}
+
+          <QuoteCardModal
+            request={quoteRequest}
+            theme={settings.theme}
+            onClose={() => setQuoteRequest(null)}
+            onSavePng={onSaveQuotePng}
+          />
+        </>
+      ) : (
+        <BookshelfView
+          books={books}
+          progressMap={progressMap}
+          bookmarkCountMap={bookmarkCountMap}
+          theme={settings.theme}
+          isBootstrapping={isBootstrapping}
+          isImporting={isImporting}
+          notice={notice}
+          onDismissNotice={() => setNotice(null)}
+          onOpenBook={(book, panel) => void openBook(book, panel).catch(reportStorageError)}
+          onImportFile={(file) => void handleImportFile(file)}
+          onDeleteBook={(id) => handleDeleteBook(id).catch(reportStorageError)}
+          onRestorePreloaded={handleRestorePreloaded}
+          onChangeTheme={handleChangeTheme}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;

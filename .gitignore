@@ -1,0 +1,17 @@
+node_modules/
+app/node_modules/
+app/dist/
+app/android/.gradle/
+app/android/build/
+app/android/app/build/
+app/android/local.properties
+.build-tools/
+.superpowers/
+docs/superpowers/
+__pycache__/
+*.pyc
+.pytest_cache/
+deliverables/*.apk
+deliverables/*.rwm
+books/genealogy-of-morals/
+app/public/preloaded/genealogy-of-morals.rwm

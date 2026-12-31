@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rwm_parchment_bg">#F7F7F2</color>
+    <color name="rwm_parchment_frame">#E1EFE8</color>
+    <color name="rwm_bronze_primary">#125F52</color>
+    <color name="rwm_bronze_dark">#104E46</color>
+    <color name="rwm_vermilion_accent">#E77951</color>
+    <color name="colorPrimary">#125F52</color>
+    <color name="colorPrimaryDark">#F7F7F2</color>
+    <color name="colorAccent">#E77951</color>
+</resources>
