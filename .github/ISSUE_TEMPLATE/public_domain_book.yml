@@ -1,0 +1,23 @@
+name: 公版书伴读包许愿 / Public-Domain Book Request
+description: 提名 100% 公版经典（作者逝世 50 年以上古籍或公版译本）制作社区 .rwm 伴读包
+labels: ["public-domain-book"]
+body:
+  - type: input
+    id: book
+    attributes:
+      label: 书名与作者 / Title & Author
+      placeholder: 例如：《孙子兵法》（孙武）、《浮生六记》（沈复）、《世说新语》精选
+    validations:
+      required: true
+  - type: textarea
+    id: edition
+    attributes:
+      label: 公版底本说明 / Public-Domain Edition Note
+      placeholder: 请确认原文为无版权纠纷的公版古籍或公版译本（禁止提交受版权保护的现代译本正文）
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 希望夹笺侧重哪些方面？
+      placeholder: 例如：典故排雷、人名速查手账、现代白话对照……

@@ -1,0 +1,30 @@
+name: Bug 反馈 / Bug Report
+description: 反馈阅读器界面、导入、音景、备份或建书工具中的异常问题
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台 / Platform
+      options:
+        - Android / HarmonyOS APK
+        - iOS PWA (Safari 添加到主屏幕)
+        - iOS 原生 IPA
+        - 桌面浏览器 / GitHub Pages
+        - Python 建书工具 (extract_epub / auto_annotate / studio_web / build_rwm)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本与设备型号 / Version & Device
+      placeholder: 例如：伴读 v1.5，华为 Mate X5 / iPhone 15 Pro / Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      placeholder: 1. 打开……\n2. 点击……\n3. 实际现象 vs 预期现象
+    validations:
+      required: true
