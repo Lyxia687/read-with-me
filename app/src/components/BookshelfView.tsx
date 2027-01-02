@@ -6,12 +6,15 @@ import {
   BookPlus,
   ChevronDown,
   ChevronUp,
+  Download,
+  HardDrive,
   Library,
   Plus,
   RotateCcw,
   Rows3,
   BookCopy,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import heroAtmosphereUrl from '../assets/hero-atmosphere.jpg';
@@ -58,6 +61,8 @@ export interface BookshelfViewProps {
     transitionMeta?: Partial<SpineOpenMeta>,
   ) => void;
   onImportFile: (file: File) => void;
+  onExportBackup?: () => Promise<void> | void;
+  onImportBackup?: (file: File) => Promise<void> | void;
   onDeleteBook: (bookId: string) => Promise<void> | void;
   onRestorePreloaded: () => Promise<void> | void;
   onChangeTheme: (theme: ReaderSettings['theme']) => void;
@@ -160,6 +165,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   onDismissNotice,
   onOpenBook,
   onImportFile,
+  onExportBackup,
+  onImportBackup,
   onDeleteBook,
   onRestorePreloaded,
   onChangeTheme,
@@ -220,6 +227,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
   });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<StoredBookSummary | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -277,18 +286,19 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
     };
   }, [dossierBook, progressMap]);
 
-  // Escape dismissal for delete confirmation modal
+  // Escape dismissal for delete confirmation / backup modals
   useEffect(() => {
-    if (!pendingDelete) return;
+    if (!pendingDelete && !backupOpen) return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!isDeleting) setPendingDelete(null);
+      if (pendingDelete && !isDeleting) setPendingDelete(null);
+      else if (backupOpen) setBackupOpen(false);
     };
     window.addEventListener('keydown', dismiss, true);
     return () => window.removeEventListener('keydown', dismiss, true);
-  }, [pendingDelete, isDeleting]);
+  }, [pendingDelete, isDeleting, backupOpen]);
 
   // Compute detent Y offsets relative to viewport height
   const detentY = useMemo(() => {
@@ -434,6 +444,15 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
     }
   };
 
+  const handleBackupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file && onImportBackup) {
+      setBackupOpen(false);
+      void onImportBackup(file);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
     setIsDeleting(true);
@@ -549,10 +568,18 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".rwm,.zip,application/zip,application/octet-stream"
+        accept=".rwm,.epub,.zip,application/epub+zip,application/zip,application/octet-stream"
         style={{ display: 'none' }}
         onChange={handleFileChange}
-        aria-label="选择伴读包文件"
+        aria-label="选择伴读包或 EPUB 文件"
+      />
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={handleBackupFileChange}
+        aria-label="选择备份 JSON 文件"
       />
 
       {/* Atmospheric Mist Canvas */}
@@ -610,8 +637,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
           <button
             type="button"
             className="rwm-glass-circle-btn"
-            aria-label="导入伴读包"
-            title="导入 .rwm 伴读包"
+            aria-label="导入伴读包或 EPUB"
+            title="导入 .rwm 伴读包或 .epub 电子书"
             onClick={triggerFilePicker}
             disabled={isImporting || isBootstrapping}
           >
@@ -672,8 +699,8 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
             </div>
             <h2 className="rwm-empty-title">书架还是空的</h2>
             <p className="rwm-empty-desc">
-              导入任意 <code>.rwm</code> 或 <code>.rwm.zip</code>{' '}
-              伴读包即可离线阅读，也可以恢复随应用附带的预置藏书。
+              导入任意 <code>.rwm</code> 伴读包或标准 <code>.epub</code>{' '}
+              电子书即可离线阅读，也可以恢复随应用附带的预置典籍。
             </p>
             <div className="rwm-empty-actions">
               <button
@@ -778,15 +805,28 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                   <h2 className="rwm-sheet-heading">我的藏书柜</h2>
                   <span className="rwm-sheet-count">{books.length} 本</span>
                 </div>
-                <button
-                  type="button"
-                  className="rwm-layout-button"
-                  onClick={toggleViewMode}
-                  aria-label={viewMode === 'spine' ? '切换为紧凑列表' : '切换为竖脊书柜'}
-                  title={viewMode === 'spine' ? '切换为紧凑列表' : '切换为竖脊书柜'}
-                >
-                  {viewMode === 'spine' ? <Rows3 size={17} /> : <BookCopy size={17} />}
-                </button>
+                <div className="rwm-sheet-toolbar-right">
+                  {(onExportBackup || onImportBackup) && (
+                    <button
+                      type="button"
+                      className="rwm-layout-button"
+                      onClick={() => setBackupOpen(true)}
+                      aria-label="本地备份与恢复"
+                      title="备份或恢复阅读进度与笔记"
+                    >
+                      <HardDrive size={16} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="rwm-layout-button"
+                    onClick={toggleViewMode}
+                    aria-label={viewMode === 'spine' ? '切换为紧凑列表' : '切换为竖脊书柜'}
+                    title={viewMode === 'spine' ? '切换为紧凑列表' : '切换为竖脊书柜'}
+                  >
+                    {viewMode === 'spine' ? <Rows3 size={17} /> : <BookCopy size={17} />}
+                  </button>
+                </div>
               </div>
               <div className="rwm-wide-shelf-scroll">{renderShelfBody()}</div>
             </section>
@@ -952,6 +992,17 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
                       <span>收起</span>
                     </button>
                   )}
+                  {(onExportBackup || onImportBackup) && (
+                    <button
+                      type="button"
+                      className="rwm-layout-button"
+                      onClick={() => setBackupOpen(true)}
+                      aria-label="本地备份与恢复"
+                      title="备份或恢复阅读进度与笔记"
+                    >
+                      <HardDrive size={16} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="rwm-layout-button"
@@ -968,6 +1019,62 @@ export const BookshelfView: React.FC<BookshelfViewProps> = ({
             </section>
           </div>
         )
+      )}
+
+      {/* Local Backup & Restore Modal */}
+      {backupOpen && (
+        <div
+          className="rwm-overlay-backdrop align-center"
+          onClick={() => setBackupOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="本地数据备份与恢复"
+        >
+          <div
+            className="rwm-modal-card is-compact"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="rwm-modal-header">
+              <h3 className="rwm-modal-title">本地备份与恢复</h3>
+              <button
+                type="button"
+                className="rwm-icon-close-btn"
+                onClick={() => setBackupOpen(false)}
+                aria-label="关闭备份弹窗"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="rwm-confirm-body">
+              所有阅读进度、折角书签、四色划线批注与阅读时长仅存储在您的设备本地。导出轻量 JSON 备份即可随时防丢失或跨设备无损迁移。
+            </div>
+            <div className="rwm-modal-footer">
+              {onImportBackup && (
+                <button
+                  type="button"
+                  className="rwm-btn-secondary"
+                  onClick={() => backupInputRef.current?.click()}
+                >
+                  <Upload size={14} />
+                  <span>导入备份恢复</span>
+                </button>
+              )}
+              {onExportBackup && (
+                <button
+                  type="button"
+                  className="rwm-btn-primary"
+                  onClick={() => {
+                    setBackupOpen(false);
+                    void onExportBackup();
+                  }}
+                >
+                  <Download size={14} />
+                  <span>导出备份 JSON</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Remove-Book Confirmation Modal */}

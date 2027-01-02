@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📚 公版 .rwm 伴读包分享与讨论（GitHub Discussions）
+    url: https://github.com/Lyxia687/read-with-me/discussions
+    about: 分享你制作的 100% 公版典籍 .rwm 伴读包、交流 Prompt 写法与阅读心得
+  - name: 🚀 在线零安装试玩（Live Web Demo / iOS PWA）
+    url: https://lyxia687.github.io/read-with-me/
+    about: 直接在手机或电脑浏览器体验完整功能（无需安装）

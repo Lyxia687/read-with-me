@@ -6,9 +6,12 @@
 
 ---
 
-## ⚡ 极速模式：一键自动化伴读建书（`tools.auto_annotate`）
+## ⚡ 极速模式：一键自动化伴读建书（`tools.studio_web` 可视化页面 / `tools.auto_annotate` 命令行）
 
-自 v1.4 起，仓库内置**零第三方依赖**（仅用 Python 3.11 标准库）的一键自动化脚本 `tools/auto_annotate.py`，自动串起「EPUB 提取 → 逐批生成双层夹笺/路标/茶歇/小手账 → 失败自动纠偏重试 → 断点续传 → 无损校验打包 `.rwm`」，支持 OpenAI、DeepSeek、Kimi、通义千问、OpenRouter、本地 Ollama 以及 Google Gemini REST API：
+> 🎨 **不会命令行？直接打开本机可视化网页工坊！**
+> 仅需 Python 3.11+（零第三方包），运行 `python -m tools.studio_web` 即可在浏览器打开 `http://127.0.0.1:8765`，拖拽 EPUB、选择 DeepSeek / OpenAI / Kimi / Gemini / 本地 Ollama、填入自己的 API Key，即可可视化一键生成并下载 `.rwm`（API Key 仅留在内存，绝不写硬盘）。
+
+如果你偏爱命令行自动化或脚本批处理，仓库内置**零第三方依赖**（仅用 Python 3.11 标准库）的 `tools/auto_annotate.py`，自动串起「EPUB 提取 → 逐批生成双层夹笺/路标/茶歇/小手账 → 失败自动纠偏重试 → 断点续传 → 无损校验打包 `.rwm`」：
 
 ```powershell
 # 示例 1：使用任意 OpenAI 兼容接口（如 DeepSeek / OpenAI / Kimi / OpenRouter）

@@ -1,0 +1,96 @@
+name: Build iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub Release tag (e.g. v1.5) to attach the built .ipa'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA (macOS Xcode)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install web dependencies & build offline bundle
+        run: |
+          npm --prefix app ci
+          npm --prefix app run build
+          npx --prefix app cap sync ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: app/ios/App
+        run: pod install
+
+      - name: Build unsigned Release App.app
+        working-directory: app/ios/App
+        run: |
+          xcodebuild -list -workspace App.xcworkspace
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package & verify unsigned IPA
+        id: package
+        run: |
+          VERSION=$(node -p "require('./app/package.json').version.replace(/\.0$/, '')")
+          IPA_NAME="Bandu-v${VERSION}-ios-unsigned.ipa"
+          APP_BUNDLE="app/ios/App/build/Build/Products/Release-iphoneos/App.app"
+          test -d "$APP_BUNDLE"
+          mkdir -p dist-ios/Payload
+          cp -R "$APP_BUNDLE" dist-ios/Payload/App.app
+          (cd dist-ios && zip -qry "../${IPA_NAME}" Payload)
+          ls -lh "${IPA_NAME}"
+          # Verify bundled preloaded classics & Info.plist inside IPA
+          unzip -l "${IPA_NAME}" | grep -q "Payload/App.app/Info.plist"
+          unzip -l "${IPA_NAME}" | grep -q "Payload/App.app/public/preloaded/tao-te-ching.rwm"
+          unzip -l "${IPA_NAME}" | grep -q "Payload/App.app/public/preloaded/xiaoyaoyou.rwm"
+          unzip -l "${IPA_NAME}" | grep -q "Payload/App.app/public/preloaded/renjian-cihua.rwm"
+          shasum -a 256 "${IPA_NAME}"
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: ${{ steps.package.outputs.ipa_name }}
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release (when tag or release_tag provided)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [ -n "$TAG" ]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "${{ steps.package.outputs.ipa_name }}" --clobber
+              echo "Attached ${{ steps.package.outputs.ipa_name }} to Release ${TAG}"
+            else
+              echo "Release ${TAG} does not exist yet; skipping upload (artifact is preserved)."
+            fi
+          fi

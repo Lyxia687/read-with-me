@@ -57,6 +57,14 @@ export function isAndroidNativePlatform(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 }
 
+export function isIosNativePlatform(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
+}
+
+export function isNativeMobilePlatform(): boolean {
+  return isAndroidNativePlatform() || isIosNativePlatform();
+}
+
 export function stripDataUrlPrefix(input: string): string {
   return input.trim().replace(DATA_URL_BASE64_PREFIX, '').trim();
 }
@@ -97,17 +105,17 @@ export function base64ToUint8Array(base64: string): Uint8Array {
 }
 
 /**
- * Initializes Capacitor Android `.rwm` file ingestion:
- * 1. Subscribes to live `"incomingRwmFile"` events from `MainActivity.onNewIntent`.
+ * Initializes Capacitor Android & iOS `.rwm` / `.epub` file ingestion:
+ * 1. Subscribes to live `"incomingRwmFile"` events from `MainActivity.onNewIntent` / `AppDelegate.open`.
  * 2. Consumes any pending cold-launch file via `consumeLaunchFile()`.
  *
- * No-ops cleanly on non-Android / Web environments.
+ * No-ops cleanly on Web environments.
  */
 export function initNativeImportBridge(
   onImportBytes: NativeImportBytesHandler,
   options?: NativeImportBridgeOptions,
 ): () => void {
-  if (!isAndroidNativePlatform()) {
+  if (!isNativeMobilePlatform()) {
     return () => {};
   }
 
@@ -239,11 +247,11 @@ export function registerHardwareBackHandler(
 }
 
 /**
- * Syncs Android/HarmonyOS status & navigation bar background color and icon contrast
+ * Syncs Android/HarmonyOS & iOS status bar style and background contrast
  * with the active paper theme (`parchment`, `xuan`, or `night`).
  */
 export function syncSystemBarStyle(theme: SystemBarTheme): void {
-  if (!isAndroidNativePlatform()) {
+  if (!isNativeMobilePlatform()) {
     return;
   }
   void RwmNative.setSystemBarStyle({ theme }).catch(() => {
@@ -252,7 +260,7 @@ export function syncSystemBarStyle(theme: SystemBarTheme): void {
 }
 
 export function setReadingFullscreen(enabled: boolean): void {
-  if (!isAndroidNativePlatform()) return;
+  if (!isNativeMobilePlatform()) return;
   void RwmNative.setReadingFullscreen({ enabled }).catch(() => {
     // Reading still works in a normal window if the device disallows immersive mode.
   });

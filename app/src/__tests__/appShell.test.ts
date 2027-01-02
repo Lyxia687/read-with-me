@@ -140,10 +140,10 @@ describe('BookshelfView, GuidebookDrawer, TocBookmarkDrawer & QuoteCardModal', (
     );
 
     try {
-      // File picker accept attribute supports .rwm and .zip on HarmonyOS/Android
+      // File picker accept attribute supports .rwm, .epub, and .zip on HarmonyOS/Android/iOS
       const fileInput = mounted.container.querySelector<HTMLInputElement>('input[type="file"]');
       expect(fileInput?.getAttribute('accept')).toBe(
-        '.rwm,.zip,application/zip,application/octet-stream',
+        '.rwm,.epub,.zip,application/epub+zip,application/zip,application/octet-stream',
       );
 
       // Hero editorial chooses book-b (most recently read, progress = (5000 + 2500)/10000 = 75%)

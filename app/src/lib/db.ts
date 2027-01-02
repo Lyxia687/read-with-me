@@ -608,3 +608,188 @@ export async function saveSettings(settings: ReaderSettings): Promise<void> {
   tx.objectStore(STORE_SETTINGS).put(record);
   await transactionDone(tx);
 }
+
+export interface LibraryUserDataSnapshot {
+  progress: ReadingProgress[];
+  bookmarks: DogEarBookmark[];
+  userNotes: UserNote[];
+  readingStats: BookReadingStats[];
+  settings: ReaderSettings;
+  bookTitles: Record<string, string>;
+}
+
+export interface RestoreUserDataSummary {
+  progressCount: number;
+  bookmarkCount: number;
+  noteCount: number;
+  statsCount: number;
+}
+
+/**
+ * Reads all user-authored local reading state (progress, bookmarks, personal highlights/notes,
+ * quiet reading duration stats, and reader preferences) in a single readonly transaction.
+ */
+export async function exportAllUserData(): Promise<LibraryUserDataSnapshot> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [
+      STORE_BOOKS,
+      STORE_PROGRESS,
+      STORE_BOOKMARKS,
+      STORE_NOTES,
+      STORE_READING_STATS,
+      STORE_SETTINGS,
+    ],
+    'readonly',
+  );
+  const [books, progress, bookmarks, userNotes, readingStats, settingsRec] =
+    await Promise.all([
+      requestToPromise(
+        tx.objectStore(STORE_BOOKS).getAll() as IDBRequest<StoredBookRecord[]>,
+      ),
+      requestToPromise(
+        tx.objectStore(STORE_PROGRESS).getAll() as IDBRequest<ReadingProgress[]>,
+      ),
+      requestToPromise(
+        tx.objectStore(STORE_BOOKMARKS).getAll() as IDBRequest<DogEarBookmark[]>,
+      ),
+      requestToPromise(
+        tx.objectStore(STORE_NOTES).getAll() as IDBRequest<UserNote[]>,
+      ),
+      requestToPromise(
+        tx.objectStore(STORE_READING_STATS).getAll() as IDBRequest<BookReadingStats[]>,
+      ),
+      requestToPromise(
+        tx
+          .objectStore(STORE_SETTINGS)
+          .get(SETTINGS_RECORD_ID) as IDBRequest<StoredSettingsRecord | undefined>,
+      ),
+    ]);
+
+  const bookTitles: Record<string, string> = {};
+  for (const b of books) {
+    bookTitles[b.bookId] = b.manifest.title;
+  }
+
+  return {
+    progress,
+    bookmarks,
+    userNotes,
+    readingStats,
+    settings: {
+      ...DEFAULT_READER_SETTINGS,
+      ...(settingsRec?.settings ?? {}),
+    },
+    bookTitles,
+  };
+}
+
+/**
+ * Non-destructively merges a validated backup snapshot into local IndexedDB stores:
+ * keeps newer progress timestamps, unions bookmarks & user notes, takes max reading seconds
+ * with unioned activeDays, and applies saved preferences.
+ */
+export async function restoreAllUserData(
+  snapshot: Partial<LibraryUserDataSnapshot>,
+): Promise<RestoreUserDataSummary> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [
+      STORE_PROGRESS,
+      STORE_BOOKMARKS,
+      STORE_NOTES,
+      STORE_READING_STATS,
+      STORE_SETTINGS,
+    ],
+    'readwrite',
+  );
+
+  const progressStore = tx.objectStore(STORE_PROGRESS);
+  const bookmarkStore = tx.objectStore(STORE_BOOKMARKS);
+  const noteStore = tx.objectStore(STORE_NOTES);
+  const statsStore = tx.objectStore(STORE_READING_STATS);
+  const settingsStore = tx.objectStore(STORE_SETTINGS);
+
+  let progressCount = 0;
+  let bookmarkCount = 0;
+  let noteCount = 0;
+  let statsCount = 0;
+
+  for (const prog of snapshot.progress ?? []) {
+    progressCount += 1;
+    const req = progressStore.get(prog.bookId) as IDBRequest<ReadingProgress | undefined>;
+    req.onsuccess = () => {
+      const existing = req.result;
+      if (!existing || (prog.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+        progressStore.put(prog);
+      }
+    };
+  }
+
+  for (const bm of snapshot.bookmarks ?? []) {
+    bookmarkCount += 1;
+    bookmarkStore.put(bm);
+  }
+
+  for (const note of snapshot.userNotes ?? []) {
+    noteCount += 1;
+    const req = noteStore.get(note.id) as IDBRequest<UserNote | undefined>;
+    req.onsuccess = () => {
+      const existing = req.result;
+      if (!existing || (note.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+        noteStore.put(note);
+      }
+    };
+  }
+
+  for (const st of snapshot.readingStats ?? []) {
+    statsCount += 1;
+    const incomingDays = Array.isArray(st.activeDays)
+      ? st.activeDays.filter((d): d is string => typeof d === 'string')
+      : [];
+    const incomingSec =
+      typeof st.totalSeconds === 'number' && Number.isFinite(st.totalSeconds)
+        ? Math.max(0, Math.round(st.totalSeconds))
+        : 0;
+    const incomingLast =
+      typeof st.lastSessionAt === 'number' && Number.isFinite(st.lastSessionAt)
+        ? Math.max(0, st.lastSessionAt)
+        : 0;
+    const req = statsStore.get(st.bookId) as IDBRequest<BookReadingStats | undefined>;
+    req.onsuccess = () => {
+      const existing = req.result;
+      const days = new Set<string>([
+        ...(Array.isArray(existing?.activeDays) ? existing.activeDays : []),
+        ...incomingDays,
+      ]);
+      const merged: BookReadingStats = {
+        bookId: st.bookId,
+        totalSeconds: Math.max(existing?.totalSeconds ?? 0, incomingSec),
+        lastSessionAt: Math.max(existing?.lastSessionAt ?? 0, incomingLast),
+        activeDays: Array.from(days).sort(),
+      };
+      statsStore.put(merged);
+    };
+  }
+
+  if (snapshot.settings) {
+    const s = snapshot.settings;
+    settingsStore.put({
+      id: SETTINGS_RECORD_ID,
+      settings: {
+        theme: s.theme ?? DEFAULT_READER_SETTINGS.theme,
+        fontSize: s.fontSize ?? DEFAULT_READER_SETTINGS.fontSize,
+        lineHeight: s.lineHeight ?? DEFAULT_READER_SETTINGS.lineHeight,
+        spreadMode: s.spreadMode ?? DEFAULT_READER_SETTINGS.spreadMode,
+        pageAnimation: s.pageAnimation ?? DEFAULT_READER_SETTINGS.pageAnimation,
+        bookOpenAnimation:
+          typeof s.bookOpenAnimation === 'boolean'
+            ? s.bookOpenAnimation
+            : DEFAULT_READER_SETTINGS.bookOpenAnimation,
+      },
+    } satisfies StoredSettingsRecord);
+  }
+
+  await transactionDone(tx);
+  return { progressCount, bookmarkCount, noteCount, statsCount };
+}

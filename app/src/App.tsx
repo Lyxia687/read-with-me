@@ -35,6 +35,8 @@ import {
   type ToggleDogEarInput,
 } from './lib/db';
 import { MAX_IMPORT_BYTES, parseRwmArchive } from './lib/rwmArchive';
+import { parseBookArchive } from './lib/epubImport';
+import { importLibraryBackupJson, shareOrDownloadLibraryBackup } from './lib/backupRestore';
 import { initNativeImportBridge, registerHardwareBackHandler, setReadingFullscreen, syncSystemBarStyle } from './lib/nativeBridge';
 import {
   BookshelfView,
@@ -417,7 +419,7 @@ export const App: React.FC<AppProps> = ({
       setIsImporting(true);
       setNotice(null);
       try {
-        const pkg = parseRwmArchive(bytes);
+        const { pkg, format } = parseBookArchive(bytes, sourceName);
         const summary = await importRwmIntoDb(pkg);
         await refreshLibraryState();
 
@@ -427,7 +429,10 @@ export const App: React.FC<AppProps> = ({
         }
         setNotice({
           type: 'info',
-          message: `已导入《${summary.manifest.title}》`,
+          message:
+            format === 'epub'
+              ? `已导入纯享版《${summary.manifest.title}》（可用电脑端伴读工具升级为双层夹笺版）`
+              : `已导入《${summary.manifest.title}》`,
           actionLabel: '立即阅读',
           onAction: () => {
             void openBook(summary).catch(reportStorageError);
@@ -438,7 +443,7 @@ export const App: React.FC<AppProps> = ({
         const reason =
           err instanceof Error
             ? err.message
-            : '导入伴读包失败，请确认文件完整无损。';
+            : '导入书籍失败，请确认文件完整无损。';
         const prefix =
           sourceName && !reason.includes(sourceName) ? `「${sourceName}」` : '';
         setNotice({
@@ -451,6 +456,51 @@ export const App: React.FC<AppProps> = ({
       }
     },
     [openBook, refreshLibraryState, reportStorageError],
+  );
+
+  const handleExportBackup = useCallback(async () => {
+    const outcome = await shareOrDownloadLibraryBackup();
+    if (outcome === 'cancelled') return;
+    setNotice({
+      type: outcome === 'failed' ? 'error' : 'info',
+      message:
+        outcome === 'shared'
+          ? '已打开系统分享，可保存或发送本地备份 JSON'
+          : outcome === 'downloaded'
+            ? '已导出本地进度、书签与笔记备份文件'
+            : '导出备份失败，请重试',
+    });
+  }, []);
+
+  const handleImportBackupFile = useCallback(
+    async (file: File) => {
+      try {
+        if (file.size > 20 * 1024 * 1024) {
+          setNotice({ type: 'error', message: '备份文件体积过大（超过 20 MB），无法导入。' });
+          return;
+        }
+        const rawText = await file.text();
+        const summary = await importLibraryBackupJson(rawText);
+        const [loadedSettings] = await Promise.all([
+          getSettings(),
+          refreshLibraryState(),
+        ]);
+        setSettings(loadedSettings);
+        setNotice({
+          type: 'info',
+          message: `已恢复备份：${summary.progressCount} 条进度、${summary.bookmarkCount} 条书签、${summary.noteCount} 条个人笔记`,
+        });
+      } catch (err) {
+        setNotice({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : '恢复备份失败，请确认选择的是伴读导出的 JSON 备份文件。',
+        });
+      }
+    },
+    [refreshLibraryState],
   );
 
   // Expose importRwmBytes to optional native integration hook (Task 9)
@@ -948,6 +998,8 @@ export const App: React.FC<AppProps> = ({
             void openBook(book, panel, trigger, meta).catch(reportStorageError)
           }
           onImportFile={(file) => void handleImportFile(file)}
+          onExportBackup={() => void handleExportBackup()}
+          onImportBackup={(file) => void handleImportBackupFile(file)}
           onDeleteBook={(id) => handleDeleteBook(id).catch(reportStorageError)}
           onRestorePreloaded={handleRestorePreloaded}
           onChangeTheme={handleChangeTheme}

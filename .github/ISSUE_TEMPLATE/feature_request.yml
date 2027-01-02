@@ -1,0 +1,18 @@
+name: 功能建议 / Feature Request
+description: 提出新功能、排版细节、音景声轨或工具链改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 想要解决什么阅读痛点？ / Problem & Motivation
+      placeholder: 描述你在读书时遇到的不便或希望提升的体验
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案 / Proposed Solution
+      placeholder: 你理想中的交互或工作流是什么样子？
+    validations:
+      required: true
