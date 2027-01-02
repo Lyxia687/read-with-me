@@ -43,9 +43,13 @@
                 <data android:pathPattern=".*\\..*\\..*\\.rwm\\.zip" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.rwm\\.zip" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.rwm\\.zip" />
+                <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.epub" />
             </intent-filter>
 
-            <!-- Open .rwm / .rwm.zip files when a file manager omits MIME type -->
+            <!-- Open .rwm / .rwm.zip / .epub files when a file manager omits MIME type -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -63,24 +67,30 @@
                 <data android:pathPattern=".*\\..*\\..*\\.rwm\\.zip" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.rwm\\.zip" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.rwm\\.zip" />
+                <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.epub" />
             </intent-filter>
 
-            <!-- Open .rwm / .rwm.zip via opaque WeChat / HarmonyOS content:// URIs -->
+            <!-- Open .rwm / .epub via opaque WeChat / HarmonyOS content:// URIs -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
+                <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
-            <!-- Receive .rwm / .rwm.zip via WeChat "用其他应用打开 / 转发到其他应用" and HarmonyOS Share -->
+            <!-- Receive .rwm / .epub via WeChat "用其他应用打开 / 转发到其他应用" and HarmonyOS Share -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
