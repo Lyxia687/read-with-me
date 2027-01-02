@@ -134,6 +134,14 @@ export function parseRwmArchive(bytes: Uint8Array): ParsedRwmPackage {
     }
   }
 
+  return parseRwmEntries(entries);
+}
+
+/**
+ * Validates and parses an already-unzipped `.rwm` entry map (reused by `parseBookArchive`
+ * so `.rwm` files are never decompressed twice).
+ */
+export function parseRwmEntries(entries: Map<string, Uint8Array>): ParsedRwmPackage {
   const manifestBytes = entries.get('manifest.json');
   if (!manifestBytes) {
     throw new Error('导入失败：伴读包内缺少 manifest.json 目录清单。');

@@ -5,6 +5,8 @@ import base64
 import http.server
 import json
 import re
+import secrets
+import shutil
 import socketserver
 import tempfile
 import threading
@@ -159,6 +161,7 @@ STUDIO_HTML = """<!doctype html>
 </div>
 
 <script>
+const STUDIO_TOKEN = '__STUDIO_TOKEN__';
 const PRESETS = {
   deepseek: { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   openai:   { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
@@ -226,7 +229,10 @@ startBtn.addEventListener('click', async () => {
     const epubBase64 = await readBase64(selectedFile);
     const resp = await fetch('/api/jobs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Studio-Token': STUDIO_TOKEN
+      },
       body: JSON.stringify({
         filename: selectedFile.name,
         epubBase64,
@@ -316,6 +322,33 @@ def _safe_slug(filename: str) -> str:
     return cleaned[:48] or "book"
 
 
+def _is_valid_llm_base_url(base_url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(base_url)
+    except ValueError:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https" and bool(parsed.hostname):
+        return True
+    if scheme == "http" and is_loopback_base_url(base_url):
+        return True
+    return False
+
+
+def _is_allowed_loopback_host_header(host_header: str, expected_port: int) -> bool:
+    if not host_header:
+        return True
+    try:
+        parsed = urllib.parse.urlparse(f"http://{host_header}")
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return False
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    return port is None or port == expected_port
+
+
 class _ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
@@ -327,8 +360,11 @@ def create_studio_server(
     work_root: Path | None = None,
     runner_fn: Callable[..., dict[str, Any]] = _default_job_runner,
 ) -> http.server.HTTPServer:
+    auto_created_root = work_root is None
     root_dir = Path(work_root) if work_root else Path(tempfile.mkdtemp(prefix="bandu-studio-"))
     root_dir.mkdir(parents=True, exist_ok=True)
+    csrf_token = secrets.token_urlsafe(32)
+    rendered_html = STUDIO_HTML.replace("__STUDIO_TOKEN__", csrf_token).encode("utf-8")
     jobs: dict[str, dict[str, Any]] = {}
     lock = threading.Lock()
 
@@ -345,15 +381,37 @@ def create_studio_server(
             self.end_headers()
             self.wfile.write(raw)
 
+        def _validate_local_origin(self) -> bool:
+            server_port = self.server.server_address[1]
+            if not _is_allowed_loopback_host_header(self.headers.get("Host", ""), server_port):
+                self._send_json(403, {"error": "拒绝非本机 Host 请求"})
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                try:
+                    op = urllib.parse.urlparse(origin)
+                    ohost = (op.hostname or "").lower()
+                    oport = op.port
+                except ValueError:
+                    self._send_json(403, {"error": "拒绝非法 Origin 请求"})
+                    return False
+                if op.scheme != "http" or ohost not in {"127.0.0.1", "localhost", "::1"} or oport != server_port:
+                    self._send_json(403, {"error": "拒绝跨站 Origin 请求"})
+                    return False
+            return True
+
         def do_GET(self) -> None:
+            if not self._validate_local_origin():
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
 
             if path in ("/", "/index.html"):
-                body = STUDIO_HTML.encode("utf-8")
+                body = rendered_html
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
                 return
@@ -403,9 +461,21 @@ def create_studio_server(
             self._send_json(404, {"error": "未找到请求的接口"})
 
         def do_POST(self) -> None:
+            if not self._validate_local_origin():
+                return
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path != "/api/jobs":
                 self._send_json(404, {"error": "未找到请求的接口"})
+                return
+
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                self._send_json(415, {"error": "仅接受 application/json 请求"})
+                return
+
+            req_token = (self.headers.get("X-Studio-Token") or "").strip()
+            if not req_token or not secrets.compare_digest(req_token, csrf_token):
+                self._send_json(403, {"error": "缺少或无效的本机安全令牌（请刷新页面后重试）"})
                 return
 
             try:
@@ -422,6 +492,9 @@ def create_studio_server(
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self._send_json(400, {"error": "请求体必须是合法 UTF-8 JSON"})
                 return
+            if not isinstance(body, dict):
+                self._send_json(400, {"error": "请求体必须是 JSON 对象"})
+                return
 
             filename = str(body.get("filename") or "book.epub")
             b64 = str(body.get("epubBase64") or "").strip()
@@ -434,6 +507,12 @@ def create_studio_server(
                 body.get("baseUrl")
                 or (DEFAULT_OPENAI_BASE_URL if provider == "openai" else DEFAULT_GEMINI_BASE_URL)
             ).strip()
+            if not _is_valid_llm_base_url(base_url):
+                self._send_json(
+                    400,
+                    {"error": "接口地址不合法：远程接口必须使用 https://，仅本机回环地址允许 http://"},
+                )
+                return
             model = str(
                 body.get("model")
                 or (DEFAULT_OPENAI_MODEL if provider == "openai" else DEFAULT_GEMINI_MODEL)
@@ -508,11 +587,21 @@ def create_studio_server(
                         jobs[job_id]["status"] = "error"
                         jobs[job_id]["error"] = safe_err
                         jobs[job_id]["logs"].append(f"错误：{safe_err}")
+                finally:
+                    # Clean up uploaded source EPUB and intermediate work folders once done/failed
+                    try:
+                        epub_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    shutil.rmtree(job_dir / "raw", ignore_errors=True)
+                    shutil.rmtree(job_dir / "annotations", ignore_errors=True)
 
             threading.Thread(target=worker, daemon=True).start()
             self._send_json(202, {"id": job_id, "status": "running"})
 
-    return _ThreadedHTTPServer((host, port), StudioHandler)
+    server = _ThreadedHTTPServer((host, port), StudioHandler)
+    server._bandu_cleanup_root = root_dir if auto_created_root else None  # type: ignore[attr-defined]
+    return server
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -535,6 +624,9 @@ def main(argv: list[str] | None = None) -> int:
         print("\n已安全关闭伴读本地建书工坊。")
     finally:
         server.server_close()
+        cleanup_root = getattr(server, "_bandu_cleanup_root", None)
+        if cleanup_root:
+            shutil.rmtree(cleanup_root, ignore_errors=True)
     return 0
 
 

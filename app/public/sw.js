@@ -1,6 +1,6 @@
 const CACHE_NAME = 'bandu-offline-v1.5';
 
-const CORE_ASSETS = [
+const PRECACHE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
@@ -11,13 +11,20 @@ const CORE_ASSETS = [
   './preloaded/tao-te-ching.rwm',
   './preloaded/xiaoyaoyou.rwm',
   './preloaded/renjian-cihua.rwm',
+  /* __VITE_PRECACHE_ASSETS__ */
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) =>
+        Promise.allSettled(
+          PRECACHE_ASSETS.map((asset) =>
+            cache.add(new Request(asset, { cache: 'reload' })),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -40,18 +47,26 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first so updates arrive promptly, falling back to cached shell offline
+  // Navigation requests: network-first, falling back cleanly to cached shell when offline
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.ok) {
+          if (res && res.ok && !res.redirected) {
             const copy = res.clone();
-            void caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)),
+            );
           }
           return res;
         })
-        .catch(() => caches.match('./index.html') || caches.match('./')),
+        .catch(async () => {
+          const cachedIndex = await caches.match('./index.html');
+          if (cachedIndex) return cachedIndex;
+          const cachedRoot = await caches.match('./');
+          if (cachedRoot) return cachedRoot;
+          return Response.error();
+        }),
     );
     return;
   }
@@ -61,9 +76,11 @@ self.addEventListener('fetch', (event) => {
     caches.match(req).then((cached) => {
       if (cached) return cached;
       return fetch(req).then((res) => {
-        if (res && res.ok && res.type === 'basic') {
+        if (res && res.ok && !res.redirected && res.type === 'basic') {
           const copy = res.clone();
-          void caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)),
+          );
         }
         return res;
       });

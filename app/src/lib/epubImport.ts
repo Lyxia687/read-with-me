@@ -7,10 +7,15 @@ import type {
   RwmManifest,
   StyleSpan,
 } from '../types/rwm';
-import { MAX_IMPORT_BYTES, parseRwmArchive } from './rwmArchive';
+import { MAX_IMPORT_BYTES, parseRwmEntries } from './rwmArchive';
 
 const MAX_UNPACKED_BYTES = 128 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
+
+const FONT_OBFUSCATION_ALGS = new Set([
+  'http://www.idpf.org/2008/embedding',
+  'http://ns.adobe.com/pdf/enc#rc',
+]);
 
 function normalizePath(raw: string): string {
   return raw.replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '');
@@ -72,10 +77,18 @@ function parseXmlDocument(xmlText: string): Document {
   return parser.parseFromString(xmlText, 'text/html');
 }
 
-function parseXhtmlBody(htmlText: string): HTMLElement | null {
+function parseXhtmlBody(htmlText: string): Element | null {
   const parser = new DOMParser();
-  const doc = parser.parseFromString(htmlText, 'text/html');
-  return doc.body;
+  // Try strict XHTML first so self-closing non-void tags like <script/> or <div/> don't swallow the body
+  const xdoc = parser.parseFromString(htmlText, 'application/xhtml+xml');
+  if (xdoc.getElementsByTagName('parsererror').length === 0) {
+    const xbody =
+      xdoc.getElementsByTagName('body')[0] ||
+      xdoc.getElementsByTagNameNS('*', 'body')[0];
+    if (xbody) return xbody;
+  }
+  const hdoc = parser.parseFromString(htmlText, 'text/html');
+  return hdoc.body;
 }
 
 function findFirstTextByLocalName(root: Document | Element, localName: string): string {
@@ -108,30 +121,35 @@ function getElementsByLocalName(root: Document | Element, localName: string): El
   return result;
 }
 
-function extractInlineTextAndStyles(node: Node): { text: string; styles: StyleSpan[] } {
+function extractInlineNodesTextAndStyles(
+  nodes: Node[],
+  preserveLineBreaks = false,
+): { text: string; styles: StyleSpan[] } {
   const chunks: string[] = [];
   const styles: StyleSpan[] = [];
   let cursor = 0;
 
   const walk = (curr: Node) => {
     if (curr.nodeType === Node.TEXT_NODE) {
-      const raw = (curr.nodeValue || '').replace(/[\r\n\t]+/g, ' ');
-      if (raw) {
-        chunks.push(raw);
-        cursor += raw.length;
+      const rawVal = curr.nodeValue || '';
+      const normalized = preserveLineBreaks
+        ? rawVal.replace(/\r\n?/g, '\n')
+        : rawVal.replace(/[\r\n\t]+/g, ' ');
+      if (normalized) {
+        chunks.push(normalized);
+        cursor += normalized.length;
       }
       return;
     }
     if (curr.nodeType !== Node.ELEMENT_NODE) return;
     const el = curr as Element;
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'style' || tag === 'svg') return;
+    const tag = (el.localName || el.tagName).toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'svg' || tag === 'img') return;
     if (tag === 'br') {
       chunks.push('\n');
       cursor += 1;
       return;
     }
-    // Skip bare superscript footnote numbers like [1]
     if (tag === 'sup' && /^[\[\(]?\d+[\]\)]?$/.test((el.textContent || '').trim())) {
       return;
     }
@@ -150,9 +168,8 @@ function extractInlineTextAndStyles(node: Node): { text: string; styles: StyleSp
     }
   };
 
-  walk(node);
+  for (const n of nodes) walk(n);
 
-  // Trim outer whitespace while keeping style offsets accurately shifted
   const rawFull = chunks.join('');
   const leadMatch = rawFull.match(/^\s+/);
   const leadLen = leadMatch ? leadMatch[0].length : 0;
@@ -176,32 +193,43 @@ function extractInlineTextAndStyles(node: Node): { text: string; styles: StyleSp
 }
 
 function unzipBookSafely(bytes: Uint8Array): Map<string, Uint8Array> {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+  if (
+    !(bytes instanceof Uint8Array) ||
+    bytes.byteLength < 4 ||
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b ||
+    !((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06))
+  ) {
     throw new Error('无法解析该文件：请确认导入的是有效的 .rwm 伴读包或标准 .epub 电子书。');
   }
   if (bytes.byteLength > MAX_IMPORT_BYTES) {
     throw new Error('文件体积超过 50 MB，无法导入。');
   }
   let unzipped: Record<string, Uint8Array>;
-  let total = 0;
+  let headerTotal = 0;
   try {
     unzipped = unzipSync(bytes, {
       filter: ({ originalSize }) => {
-        total += originalSize;
-        if (total > MAX_UNPACKED_BYTES) throw new Error();
+        headerTotal += originalSize;
+        if (headerTotal > MAX_UNPACKED_BYTES) throw new Error();
         return true;
       },
     });
   } catch {
-    if (total > MAX_UNPACKED_BYTES) {
+    if (headerTotal > MAX_UNPACKED_BYTES) {
       throw new Error('电子书解压后超过 128 MB，无法导入。');
     }
     throw new Error('无法解压该文件：归档可能已损坏或受 DRM 加密。');
   }
 
+  let actualInflatedBytes = 0;
   const entries = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(unzipped)) {
     if (k.endsWith('/')) continue;
+    actualInflatedBytes += v.byteLength;
+    if (actualInflatedBytes > MAX_UNPACKED_BYTES) {
+      throw new Error('电子书解压后超过 128 MB，无法导入。');
+    }
     const norm = normalizePath(k);
     if (norm) entries.set(norm, v);
   }
@@ -224,6 +252,24 @@ function lookupEntry(
   return null;
 }
 
+function assertNoContentDrm(
+  entries: Map<string, Uint8Array>,
+  lowerIndex: Map<string, string>,
+): void {
+  const encHit = lookupEntry(entries, lowerIndex, 'META-INF/encryption.xml');
+  if (!encHit) return;
+  const doc = parseXmlDocument(utf8Decoder.decode(encHit.bytes));
+  const encryptedNodes = getElementsByLocalName(doc, 'EncryptedData');
+  for (const node of encryptedNodes) {
+    const methodEl = getElementsByLocalName(node, 'EncryptionMethod')[0];
+    const alg = (methodEl?.getAttribute('Algorithm') || '').trim().toLowerCase();
+    if (alg && FONT_OBFUSCATION_ALGS.has(alg)) {
+      continue;
+    }
+    throw new Error('该 EPUB 含有 DRM 加密保护，无法直接解析；请导入未加密的标准 EPUB 文件。');
+  }
+}
+
 /**
  * Parses a standard unencrypted EPUB 2/3 archive directly into a `ParsedRwmPackage`
  * so readers can import and read any `.epub` offline immediately.
@@ -238,6 +284,8 @@ export function parsePlainEpubArchive(
   for (const key of entries.keys()) {
     lowerIndex.set(key.toLowerCase(), key);
   }
+
+  assertNoContentDrm(entries, lowerIndex);
 
   const containerHit = lookupEntry(entries, lowerIndex, 'META-INF/container.xml');
   if (!containerHit) {
@@ -269,7 +317,6 @@ export function parsePlainEpubArchive(
   const identifier = findFirstTextByLocalName(opfDoc, 'identifier') || '';
   const language = findFirstTextByLocalName(opfDoc, 'language') || 'zh';
 
-  // Manifest items
   interface ManifestItem {
     id: string;
     href: string;
@@ -312,7 +359,6 @@ export function parsePlainEpubArchive(
     coverHref = manifestById.get(coverMetaId)!.href;
   }
 
-  // Extract TOC titles from NCX or EPUB3 nav
   const tocTitles = new Map<string, string>();
   if (ncxHref) {
     const ncxHit = lookupEntry(entries, lowerIndex, ncxHref);
@@ -359,7 +405,6 @@ export function parsePlainEpubArchive(
     }
   }
 
-  // Walk spine itemrefs
   const spineRefs = getElementsByLocalName(opfDoc, 'itemref')
     .map((el) => el.getAttribute('idref') || '')
     .filter(Boolean);
@@ -382,7 +427,13 @@ export function parsePlainEpubArchive(
     return assetName;
   };
 
-  const BLOCK_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'li', 'pre']);
+  const STRUCTURAL_BLOCKS = new Set([
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'p', 'blockquote', 'li', 'pre',
+    'div', 'section', 'article', 'aside', 'header', 'footer', 'main', 'figure', 'figcaption',
+    'ul', 'ol', 'dl', 'dt', 'dd', 'table', 'tr', 'body', 'hr',
+  ]);
+  const SKIP_TAGS = new Set(['script', 'style', 'nav', 'head', 'title']);
   let firstTextSample = '';
 
   for (const idref of spineRefs) {
@@ -392,7 +443,8 @@ export function parsePlainEpubArchive(
     if (
       item.mediaType &&
       !item.mediaType.includes('html') &&
-      !item.mediaType.includes('xml')
+      item.mediaType !== 'text/xml' &&
+      item.mediaType !== 'application/xml'
     ) {
       continue;
     }
@@ -413,82 +465,127 @@ export function parsePlainEpubArchive(
       blocks.push({ ...block, id });
     };
 
-    const visit = (el: Element) => {
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'script' || tag === 'style' || tag === 'nav') return;
+    const emitImage = (imgEl: Element) => {
+      const src = imgEl.getAttribute('src');
+      if (!src || src.startsWith('data:')) return;
+      const resolved = resolveRelativePath(docDir, src);
+      const assetSrc = registerImageAsset(resolved);
+      if (assetSrc) {
+        pushBlock({
+          type: 'image',
+          text: '',
+          src: assetSrc,
+          caption: (imgEl.getAttribute('alt') || '').trim() || undefined,
+        });
+      }
+    };
 
-      if (tag === 'img') {
-        const src = el.getAttribute('src');
-        if (src) {
-          const resolved = resolveRelativePath(docDir, src);
-          const assetSrc = registerImageAsset(resolved);
-          if (assetSrc) {
-            pushBlock({
-              type: 'image',
-              text: '',
-              src: assetSrc,
-              caption: (el.getAttribute('alt') || '').trim() || undefined,
-            });
-          }
+    const containsBlockOrImg = (el: Element): boolean => {
+      for (let i = 0; i < el.children.length; i += 1) {
+        const ctag = (el.children[i].localName || el.children[i].tagName).toLowerCase();
+        if (STRUCTURAL_BLOCKS.has(ctag) || ctag === 'img') return true;
+        if (containsBlockOrImg(el.children[i])) return true;
+      }
+      return false;
+    };
+
+    const visitContainerChildren = (container: Element, inBlockquote: boolean) => {
+      let inlineBuf: Node[] = [];
+      const flushInline = () => {
+        if (inlineBuf.length === 0) return;
+        const { text, styles } = extractInlineNodesTextAndStyles(inlineBuf);
+        inlineBuf = [];
+        if (!text) return;
+        if (!firstTextSample) firstTextSample = text.slice(0, 80);
+        pushBlock({
+          type: inBlockquote ? 'epigraph' : 'paragraph',
+          text,
+          ...(styles.length > 0 ? { styles } : {}),
+        });
+      };
+
+      for (let i = 0; i < container.childNodes.length; i += 1) {
+        const child = container.childNodes[i];
+        if (child.nodeType === Node.TEXT_NODE) {
+          inlineBuf.push(child);
+          continue;
         }
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const el = child as Element;
+        const tag = (el.localName || el.tagName).toLowerCase();
+        if (SKIP_TAGS.has(tag)) continue;
+
+        if (tag === 'img') {
+          flushInline();
+          emitImage(el);
+          continue;
+        }
+
+        if (STRUCTURAL_BLOCKS.has(tag) || containsBlockOrImg(el)) {
+          flushInline();
+          visitBlock(el, inBlockquote);
+        } else {
+          inlineBuf.push(el);
+        }
+      }
+      flushInline();
+    };
+
+    const visitBlock = (el: Element, inBlockquote: boolean) => {
+      const tag = (el.localName || el.tagName).toLowerCase();
+      if (SKIP_TAGS.has(tag) || tag === 'hr') return;
+      if (tag === 'img') {
+        emitImage(el);
         return;
       }
 
-      if (BLOCK_TAGS.has(tag)) {
-        // If container holds nested block children (e.g. <blockquote><p>...</p></blockquote>), recurse
-        const hasNestedBlock = Array.from(el.children).some((child) =>
-          BLOCK_TAGS.has(child.tagName.toLowerCase()),
-        );
-        if (hasNestedBlock && tag !== 'blockquote') {
-          Array.from(el.children).forEach(visit);
-          return;
-        }
-
-        const { text, styles } = extractInlineTextAndStyles(el);
+      if (/^h[1-6]$/.test(tag)) {
+        const { text } = extractInlineNodesTextAndStyles([el]);
         if (text) {
           if (!firstTextSample) firstTextSample = text.slice(0, 80);
-          if (/^h[1-6]$/.test(tag)) {
-            const level = Math.min(3, Number(tag[1]));
-            if (!firstHeading && level === 1) firstHeading = text;
-            pushBlock({ type: 'heading', level, text });
-          } else if (tag === 'blockquote') {
-            pushBlock({
-              type: 'epigraph',
-              text,
-              ...(styles.length > 0 ? { styles } : {}),
-            });
-          } else {
-            pushBlock({
-              type: 'paragraph',
-              text,
-              ...(styles.length > 0 ? { styles } : {}),
-            });
-          }
+          const level = Math.min(3, Number(tag[1]));
+          if (!firstHeading && level === 1) firstHeading = text;
+          pushBlock({ type: 'heading', level, text });
         }
-        // Also capture any inline images inside this block
-        el.querySelectorAll('img[src]').forEach((img) => visit(img));
         return;
       }
 
-      // Generic container (div/section/article/body): recurse children or capture direct text
-      if (el.children.length > 0) {
-        Array.from(el.children).forEach(visit);
-      } else {
-        const { text, styles } = extractInlineTextAndStyles(el);
+      if (tag === 'blockquote') {
+        visitContainerChildren(el, true);
+        return;
+      }
+
+      if (tag === 'pre') {
+        const { text, styles } = extractInlineNodesTextAndStyles([el], true);
         if (text) {
           if (!firstTextSample) firstTextSample = text.slice(0, 80);
           pushBlock({
-            type: 'paragraph',
+            type: inBlockquote ? 'epigraph' : 'paragraph',
             text,
             ...(styles.length > 0 ? { styles } : {}),
           });
         }
+        return;
+      }
+
+      if (containsBlockOrImg(el)) {
+        visitContainerChildren(el, inBlockquote);
+        return;
+      }
+
+      const { text, styles } = extractInlineNodesTextAndStyles([el]);
+      if (text) {
+        if (!firstTextSample) firstTextSample = text.slice(0, 80);
+        pushBlock({
+          type: inBlockquote ? 'epigraph' : 'paragraph',
+          text,
+          ...(styles.length > 0 ? { styles } : {}),
+        });
       }
     };
 
-    visit(body);
+    visitContainerChildren(body, false);
 
-    // Skip empty chapters or pure cover-wrapper pages (only 1 image and 0 text)
     const textChars = blocks.reduce((acc, b) => acc + b.text.length, 0);
     if (blocks.length === 0) continue;
     if (textChars === 0 && blocks.length === 1 && blocks[0].type === 'image') {
@@ -496,6 +593,7 @@ export function parsePlainEpubArchive(
         const ext = extnameLower(blocks[0].src) || '.jpg';
         coverFile = `cover${ext}`;
         assets[coverFile] = assets[blocks[0].src];
+        delete assets[blocks[0].src];
       }
       continue;
     }
@@ -520,7 +618,7 @@ export function parsePlainEpubArchive(
   }
 
   if (manifestChapters.length === 0) {
-    throw new Error('导入失败：未能从该 EPUB 提取到可读正文（可能为纯图片扫描版或加密文件）。');
+    throw new Error('导入失败：未能从该 EPUB 提取到可读正文（可能为纯图片扫描版）。');
   }
 
   const bookId = `epub-${fnv1aHex(`${title}|${author}|${identifier}|${firstTextSample}`)}`;
@@ -544,24 +642,27 @@ export function parsePlainEpubArchive(
 
 /**
  * Unified offline book archive importer: automatically recognizes `.rwm` companion books
- * AND standard plain `.epub` e-books by archive structure (never relying solely on filename).
+ * AND standard plain `.epub` e-books in a single unzip pass.
  */
 export function parseBookArchive(
   bytes: Uint8Array,
   sourceName?: string,
 ): { pkg: ParsedRwmPackage; format: 'rwm' | 'epub' } {
   const entries = unzipBookSafely(bytes);
-  if (entries.has('manifest.json')) {
-    return { pkg: parseRwmArchive(bytes), format: 'rwm' };
-  }
   const hasContainer = Array.from(entries.keys()).some(
     (k) => k.toLowerCase() === 'meta-inf/container.xml',
   );
+  if (entries.has('manifest.json') && !hasContainer) {
+    return { pkg: parseRwmEntries(entries), format: 'rwm' };
+  }
   if (hasContainer) {
     return {
       pkg: parsePlainEpubArchive(bytes, sourceName, entries),
       format: 'epub',
     };
+  }
+  if (entries.has('manifest.json')) {
+    return { pkg: parseRwmEntries(entries), format: 'rwm' };
   }
   throw new Error('无法解析该文件：请确认导入的是有效的 .rwm 伴读包或标准 .epub 电子书。');
 }

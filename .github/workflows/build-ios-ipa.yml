@@ -40,6 +40,7 @@ jobs:
       - name: Build unsigned Release App.app
         working-directory: app/ios/App
         run: |
+          xcodebuild -list -workspace App.xcworkspace
           xcodebuild \
             -workspace App.xcworkspace \
             -scheme App \
@@ -49,7 +50,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_ACTIVE=NO \
             clean build
 
       - name: Package & verify unsigned IPA
@@ -61,7 +61,7 @@ jobs:
           test -d "$APP_BUNDLE"
           mkdir -p dist-ios/Payload
           cp -R "$APP_BUNDLE" dist-ios/Payload/App.app
-          (cd dist-ios && zip -qr "../${IPA_NAME}" Payload)
+          (cd dist-ios && zip -qry "../${IPA_NAME}" Payload)
           ls -lh "${IPA_NAME}"
           # Verify bundled preloaded classics & Info.plist inside IPA
           unzip -l "${IPA_NAME}" | grep -q "Payload/App.app/Info.plist"

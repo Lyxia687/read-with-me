@@ -4,6 +4,7 @@ import { Share } from '@capacitor/share';
 import type {
   BookReadingStats,
   DogEarBookmark,
+  HighlightColor,
   ReaderSettings,
   ReadingProgress,
   UserNote,
@@ -16,6 +17,12 @@ import {
 } from './db';
 
 export const BACKUP_SCHEMA_VERSION = '1.0';
+
+const VALID_THEMES = new Set<ReaderSettings['theme']>(['parchment', 'xuan', 'night']);
+const VALID_LINE_HEIGHTS = new Set<ReaderSettings['lineHeight']>(['normal', 'relaxed']);
+const VALID_SPREAD_MODES = new Set<ReaderSettings['spreadMode']>(['auto', 'single', 'dual', 'scroll']);
+const VALID_PAGE_ANIMS = new Set<ReaderSettings['pageAnimation']>(['curl', 'slide', 'none']);
+const VALID_COLORS = new Set<HighlightColor>(['cinnabar', 'amber', 'jade', 'ink']);
 
 export interface BanduBackupPayload {
   schemaVersion: '1.0';
@@ -49,6 +56,49 @@ function isObject(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+function nonEmptyString(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function safeTimestamp(val: unknown, fallback: number): number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : fallback;
+}
+
+export function sanitizeReaderSettings(raw: unknown): ReaderSettings {
+  if (!isObject(raw)) return { ...DEFAULT_READER_SETTINGS };
+  const theme = VALID_THEMES.has(raw.theme as ReaderSettings['theme'])
+    ? (raw.theme as ReaderSettings['theme'])
+    : DEFAULT_READER_SETTINGS.theme;
+  const fontSize =
+    typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)
+      ? Math.min(28, Math.max(14, Math.round(raw.fontSize)))
+      : DEFAULT_READER_SETTINGS.fontSize;
+  const lineHeight = VALID_LINE_HEIGHTS.has(raw.lineHeight as ReaderSettings['lineHeight'])
+    ? (raw.lineHeight as ReaderSettings['lineHeight'])
+    : DEFAULT_READER_SETTINGS.lineHeight;
+  const spreadMode = VALID_SPREAD_MODES.has(raw.spreadMode as ReaderSettings['spreadMode'])
+    ? (raw.spreadMode as ReaderSettings['spreadMode'])
+    : DEFAULT_READER_SETTINGS.spreadMode;
+  const pageAnimation = VALID_PAGE_ANIMS.has(raw.pageAnimation as ReaderSettings['pageAnimation'])
+    ? (raw.pageAnimation as ReaderSettings['pageAnimation'])
+    : DEFAULT_READER_SETTINGS.pageAnimation;
+  const bookOpenAnimation =
+    typeof raw.bookOpenAnimation === 'boolean'
+      ? raw.bookOpenAnimation
+      : DEFAULT_READER_SETTINGS.bookOpenAnimation;
+
+  return {
+    theme,
+    fontSize,
+    lineHeight,
+    spreadMode,
+    pageAnimation,
+    bookOpenAnimation,
+  };
+}
+
 export function parseLibraryBackup(rawJson: string): BanduBackupPayload {
   let parsed: unknown;
   try {
@@ -65,45 +115,130 @@ export function parseLibraryBackup(rawJson: string): BanduBackupPayload {
     throw new Error('无法识别该备份文件：请确认选择的是「伴读」导出的 1.0 备份 JSON。');
   }
 
-  const progress = Array.isArray(parsed.progress)
-    ? parsed.progress.filter(
-        (p): p is ReadingProgress =>
-          isObject(p) && typeof p.bookId === 'string' && typeof p.chapterId === 'string',
-      )
-    : [];
+  const now = Date.now();
+  const progress: ReadingProgress[] = [];
+  if (Array.isArray(parsed.progress)) {
+    for (const p of parsed.progress) {
+      if (!isObject(p)) continue;
+      const bookId = nonEmptyString(p.bookId);
+      const chapterId = nonEmptyString(p.chapterId);
+      if (!bookId || !chapterId) continue;
+      const rawRatio = typeof p.pageRatio === 'number' && Number.isFinite(p.pageRatio) ? p.pageRatio : 0;
+      const rec: ReadingProgress = {
+        bookId,
+        chapterId,
+        anchorBlockId: typeof p.anchorBlockId === 'string' && p.anchorBlockId ? p.anchorBlockId : null,
+        pageRatio: Math.min(1, Math.max(0, rawRatio)),
+        updatedAt: safeTimestamp(p.updatedAt, now),
+      };
+      if (typeof p.anchorOffset === 'number' && Number.isInteger(p.anchorOffset) && p.anchorOffset >= 0) {
+        rec.anchorOffset = p.anchorOffset;
+      }
+      if (
+        typeof p.anchorSubSpreadRatio === 'number' &&
+        Number.isFinite(p.anchorSubSpreadRatio)
+      ) {
+        rec.anchorSubSpreadRatio = Math.min(1, Math.max(0, p.anchorSubSpreadRatio));
+      }
+      progress.push(rec);
+    }
+  }
 
-  const bookmarks = Array.isArray(parsed.bookmarks)
-    ? parsed.bookmarks.filter(
-        (b): b is DogEarBookmark =>
-          isObject(b) &&
-          typeof b.id === 'string' &&
-          typeof b.bookId === 'string' &&
-          typeof b.chapterId === 'string',
-      )
-    : [];
+  const bookmarks: DogEarBookmark[] = [];
+  if (Array.isArray(parsed.bookmarks)) {
+    for (const b of parsed.bookmarks) {
+      if (!isObject(b)) continue;
+      const id = nonEmptyString(b.id);
+      const bookId = nonEmptyString(b.bookId);
+      const chapterId = nonEmptyString(b.chapterId);
+      const anchorBlockId = nonEmptyString(b.anchorBlockId);
+      if (!id || !bookId || !chapterId || !anchorBlockId) continue;
+      bookmarks.push({
+        id,
+        bookId,
+        chapterId,
+        chapterTitle: typeof b.chapterTitle === 'string' ? b.chapterTitle : '',
+        anchorBlockId,
+        previewText: typeof b.previewText === 'string' ? b.previewText : '',
+        createdAt: safeTimestamp(b.createdAt, now),
+        ...(typeof b.anchorOffset === 'number' && Number.isInteger(b.anchorOffset) && b.anchorOffset >= 0
+          ? { anchorOffset: b.anchorOffset }
+          : {}),
+      });
+    }
+  }
 
-  const userNotes = Array.isArray(parsed.userNotes)
-    ? parsed.userNotes.filter(
-        (n): n is UserNote =>
-          isObject(n) &&
-          typeof n.id === 'string' &&
-          typeof n.bookId === 'string' &&
-          typeof n.blockId === 'string' &&
-          typeof n.quote === 'string',
-      )
-    : [];
+  const userNotes: UserNote[] = [];
+  if (Array.isArray(parsed.userNotes)) {
+    for (const n of parsed.userNotes) {
+      if (!isObject(n)) continue;
+      const id = nonEmptyString(n.id);
+      const bookId = nonEmptyString(n.bookId);
+      const chapterId = nonEmptyString(n.chapterId);
+      const blockId = nonEmptyString(n.blockId);
+      const quote = nonEmptyString(n.quote);
+      const startOffset =
+        typeof n.startOffset === 'number' && Number.isInteger(n.startOffset) && n.startOffset >= 0
+          ? n.startOffset
+          : null;
+      const endOffset =
+        typeof n.endOffset === 'number' && Number.isInteger(n.endOffset)
+          ? n.endOffset
+          : null;
+      if (!id || !bookId || !chapterId || !blockId || !quote || startOffset === null || endOffset === null || endOffset <= startOffset) {
+        continue;
+      }
+      const color: HighlightColor = VALID_COLORS.has(n.color as HighlightColor)
+        ? (n.color as HighlightColor)
+        : 'cinnabar';
+      const noteText = typeof n.note === 'string' && n.note.trim() ? n.note.trim() : undefined;
+      userNotes.push({
+        id,
+        bookId,
+        chapterId,
+        chapterTitle: typeof n.chapterTitle === 'string' ? n.chapterTitle : '',
+        blockId,
+        startOffset,
+        endOffset,
+        quote,
+        color,
+        ...(noteText ? { note: noteText } : {}),
+        createdAt: safeTimestamp(n.createdAt, now),
+        updatedAt: safeTimestamp(n.updatedAt, now),
+      });
+    }
+  }
 
-  const readingStats = Array.isArray(parsed.readingStats)
-    ? parsed.readingStats.filter(
-        (s): s is BookReadingStats =>
-          isObject(s) &&
-          typeof s.bookId === 'string' &&
-          typeof s.totalSeconds === 'number',
-      )
-    : [];
+  const readingStats: BookReadingStats[] = [];
+  if (Array.isArray(parsed.readingStats)) {
+    for (const s of parsed.readingStats) {
+      if (!isObject(s)) continue;
+      const bookId = nonEmptyString(s.bookId);
+      if (!bookId) continue;
+      const totalSeconds =
+        typeof s.totalSeconds === 'number' && Number.isFinite(s.totalSeconds)
+          ? Math.max(0, Math.round(s.totalSeconds))
+          : 0;
+      const activeDays = Array.isArray(s.activeDays)
+        ? Array.from(
+            new Set(
+              s.activeDays.filter(
+                (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d),
+              ),
+            ),
+          ).sort()
+        : [];
+      readingStats.push({
+        bookId,
+        totalSeconds,
+        lastSessionAt: safeTimestamp(s.lastSessionAt, 0),
+        activeDays,
+      });
+    }
+  }
 
   const settings = isObject(parsed.settings)
-    ? ({ ...DEFAULT_READER_SETTINGS, ...parsed.settings } as ReaderSettings)
+    ? sanitizeReaderSettings(parsed.settings)
     : undefined;
 
   return {
@@ -132,7 +267,7 @@ export async function importLibraryBackupJson(
 }
 
 export async function shareOrDownloadLibraryBackup(): Promise<
-  'shared' | 'downloaded' | 'failed'
+  'shared' | 'downloaded' | 'cancelled' | 'failed'
 > {
   try {
     const jsonText = await exportLibraryBackupJson();
@@ -167,7 +302,11 @@ export async function shareOrDownloadLibraryBackup(): Promise<
       return 'downloaded';
     }
     return 'failed';
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    if (/cancel/i.test(msg)) {
+      return 'cancelled';
+    }
     return 'failed';
   }
 }

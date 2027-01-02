@@ -460,6 +460,7 @@ export const App: React.FC<AppProps> = ({
 
   const handleExportBackup = useCallback(async () => {
     const outcome = await shareOrDownloadLibraryBackup();
+    if (outcome === 'cancelled') return;
     setNotice({
       type: outcome === 'failed' ? 'error' : 'info',
       message:

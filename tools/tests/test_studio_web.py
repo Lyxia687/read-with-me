@@ -59,12 +59,16 @@ def test_studio_web_serves_ui_runs_mock_job_hides_api_key_and_downloads_rwm(tmp_
             assert resp.status == 200
             assert "伴读" in html
             assert "auto_annotate" not in html or "EPUB" in html
+        import re as _re
+        tok_match = _re.search(r"STUDIO_TOKEN\s*=\s*'([^']+)'", html)
+        assert tok_match is not None
+        csrf_token = tok_match.group(1)
 
         # Reject invalid non-ZIP payload cleanly with HTTP 400
         bad_req = urllib.request.Request(
             f"{base}/api/jobs",
-            data=json.dumps({"filename": "bad.epub", "epubBase64": base64.b64encode(b"not-a-zip").decode()}).encode(),
-            headers={"Content-Type": "application/json"},
+            data=json.dumps({"filename": "bad.epub", "epubBase64": base64.b64encode(b"not-a-zip").decode(), "apiKey": "sk-x"}).encode(),
+            headers={"Content-Type": "application/json", "X-Studio-Token": csrf_token},
             method="POST",
         )
         try:
@@ -86,7 +90,7 @@ def test_studio_web_serves_ui_runs_mock_job_hides_api_key_and_downloads_rwm(tmp_
         req = urllib.request.Request(
             f"{base}/api/jobs",
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-Studio-Token": csrf_token},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -116,6 +120,126 @@ def test_studio_web_serves_ui_runs_mock_job_hides_api_key_and_downloads_rwm(tmp_
             assert resp.status == 200
             data = resp.read()
             assert data == b"PK\x03\x04fake-rwm-zip-payload"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_studio_web_enforces_csrf_origin_scheme_and_cleans_intermediates(tmp_path: Path) -> None:
+    import re
+
+    def fake_runner(
+        *,
+        epub_path: Path,
+        work_dir: Path,
+        output_rwm: Path,
+        provider: str,
+        base_url: str,
+        model: str,
+        api_key: str,
+        partial: bool,
+        log_fn: Any,
+    ) -> dict[str, Any]:
+        (work_dir / "raw").mkdir(parents=True, exist_ok=True)
+        (work_dir / "raw" / "book_raw.json").write_text("{}", encoding="utf-8")
+        output_rwm.write_bytes(b"PK\x03\x04done")
+        return {"chapterCount": 1, "annotationCount": 2, "roadsignCount": 1, "outputPath": str(output_rwm)}
+
+    server = create_studio_server(host="127.0.0.1", port=0, work_root=tmp_path, runner_fn=fake_runner)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        with urllib.request.urlopen(f"{base}/", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        m = re.search(r"STUDIO_TOKEN\s*=\s*'([^']+)'", html)
+        assert m is not None, "Expected embedded CSRF token in STUDIO_HTML"
+        token = m.group(1)
+
+        valid_body = json.dumps(
+            {
+                "filename": "book.epub",
+                "epubBase64": base64.b64encode(b"PK\x03\x04zip").decode("ascii"),
+                "provider": "openai",
+                "baseUrl": "https://api.deepseek.com/v1",
+                "model": "deepseek-chat",
+                "apiKey": "sk-key",
+            }
+        ).encode("utf-8")
+
+        # 1. Missing X-Studio-Token must be rejected with HTTP 403
+        req_no_tok = urllib.request.Request(
+            f"{base}/api/jobs",
+            data=valid_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_no_tok, timeout=5)
+            raise AssertionError("Expected HTTP 403 without CSRF token")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403
+
+        # 2. Cross-origin Origin header must be rejected with HTTP 403
+        req_evil_origin = urllib.request.Request(
+            f"{base}/api/jobs",
+            data=valid_body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Studio-Token": token,
+                "Origin": "https://evil.example",
+            },
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_evil_origin, timeout=5)
+            raise AssertionError("Expected HTTP 403 on cross-origin Origin")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403
+
+        # 3. Non-loopback plain http:// baseUrl must be rejected with HTTP 400
+        bad_scheme_body = json.dumps(
+            {
+                "filename": "book.epub",
+                "epubBase64": base64.b64encode(b"PK\x03\x04zip").decode("ascii"),
+                "provider": "openai",
+                "baseUrl": "http://api.remote.example/v1",
+                "model": "m",
+                "apiKey": "sk-key",
+            }
+        ).encode("utf-8")
+        req_bad_scheme = urllib.request.Request(
+            f"{base}/api/jobs",
+            data=bad_scheme_body,
+            headers={"Content-Type": "application/json", "X-Studio-Token": token},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_bad_scheme, timeout=5)
+            raise AssertionError("Expected HTTP 400 for non-loopback http:// baseUrl")
+        except urllib.error.HTTPError as err:
+            assert err.code == 400
+
+        # 4. Valid job cleans up uploaded .epub and intermediate raw/ after building .rwm
+        req_ok = urllib.request.Request(
+            f"{base}/api/jobs",
+            data=valid_body,
+            headers={"Content-Type": "application/json", "X-Studio-Token": token},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=5) as resp:
+            job_id = json.loads(resp.read().decode("utf-8"))["id"]
+        for _ in range(30):
+            with urllib.request.urlopen(f"{base}/api/jobs/{job_id}", timeout=5) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+                if st["status"] in ("done", "error"):
+                    break
+            time.sleep(0.05)
+        assert st["status"] == "done"
+        job_dir = tmp_path / job_id
+        assert not (job_dir / "book.epub").exists()
+        assert not (job_dir / "raw").exists()
     finally:
         server.shutdown()
         server.server_close()

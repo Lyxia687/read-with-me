@@ -19,8 +19,9 @@ public class RwmNativePlugin: CAPPlugin, CAPBridgedPlugin {
     private var pendingPayload: [String: Any]?
 
     func deliverIncomingFile(url: URL) {
+        // Acquire security scope synchronously before returning to UIKit
+        let accessing = url.startAccessingSecurityScopedResource()
         DispatchQueue.global(qos: .userInitiated).async {
-            let accessing = url.startAccessingSecurityScopedResource()
             defer {
                 if accessing {
                     url.stopAccessingSecurityScopedResource()
@@ -128,9 +129,11 @@ class BanduBridgeViewController: CAPBridgeViewController {
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    private var handledLaunchURL: URL?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         if let url = launchOptions?[.url] as? URL, url.isFileURL {
+            handledLaunchURL = url
             RwmNativePlugin.shared.deliverIncomingFile(url: url)
         }
         return true
@@ -153,7 +156,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         if url.isFileURL {
-            RwmNativePlugin.shared.deliverIncomingFile(url: url)
+            if handledLaunchURL == url {
+                handledLaunchURL = nil
+            } else {
+                RwmNativePlugin.shared.deliverIncomingFile(url: url)
+            }
         }
         return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
     }

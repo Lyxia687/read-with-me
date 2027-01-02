@@ -744,17 +744,28 @@ export async function restoreAllUserData(
 
   for (const st of snapshot.readingStats ?? []) {
     statsCount += 1;
+    const incomingDays = Array.isArray(st.activeDays)
+      ? st.activeDays.filter((d): d is string => typeof d === 'string')
+      : [];
+    const incomingSec =
+      typeof st.totalSeconds === 'number' && Number.isFinite(st.totalSeconds)
+        ? Math.max(0, Math.round(st.totalSeconds))
+        : 0;
+    const incomingLast =
+      typeof st.lastSessionAt === 'number' && Number.isFinite(st.lastSessionAt)
+        ? Math.max(0, st.lastSessionAt)
+        : 0;
     const req = statsStore.get(st.bookId) as IDBRequest<BookReadingStats | undefined>;
     req.onsuccess = () => {
       const existing = req.result;
       const days = new Set<string>([
-        ...(existing?.activeDays ?? []),
-        ...(st.activeDays ?? []),
+        ...(Array.isArray(existing?.activeDays) ? existing.activeDays : []),
+        ...incomingDays,
       ]);
       const merged: BookReadingStats = {
         bookId: st.bookId,
-        totalSeconds: Math.max(existing?.totalSeconds ?? 0, st.totalSeconds ?? 0),
-        lastSessionAt: Math.max(existing?.lastSessionAt ?? 0, st.lastSessionAt ?? 0),
+        totalSeconds: Math.max(existing?.totalSeconds ?? 0, incomingSec),
+        lastSessionAt: Math.max(existing?.lastSessionAt ?? 0, incomingLast),
         activeDays: Array.from(days).sort(),
       };
       statsStore.put(merged);
@@ -762,11 +773,19 @@ export async function restoreAllUserData(
   }
 
   if (snapshot.settings) {
+    const s = snapshot.settings;
     settingsStore.put({
       id: SETTINGS_RECORD_ID,
       settings: {
-        ...DEFAULT_READER_SETTINGS,
-        ...snapshot.settings,
+        theme: s.theme ?? DEFAULT_READER_SETTINGS.theme,
+        fontSize: s.fontSize ?? DEFAULT_READER_SETTINGS.fontSize,
+        lineHeight: s.lineHeight ?? DEFAULT_READER_SETTINGS.lineHeight,
+        spreadMode: s.spreadMode ?? DEFAULT_READER_SETTINGS.spreadMode,
+        pageAnimation: s.pageAnimation ?? DEFAULT_READER_SETTINGS.pageAnimation,
+        bookOpenAnimation:
+          typeof s.bookOpenAnimation === 'boolean'
+            ? s.bookOpenAnimation
+            : DEFAULT_READER_SETTINGS.bookOpenAnimation,
       },
     } satisfies StoredSettingsRecord);
   }
