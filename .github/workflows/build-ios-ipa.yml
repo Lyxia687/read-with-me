@@ -28,10 +28,11 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - name: Install web dependencies & build offline bundle
+        working-directory: app
         run: |
-          npm --prefix app ci
-          npm --prefix app run build
-          npx --prefix app cap sync ios
+          npm ci
+          npm run build
+          npx cap sync ios
 
       - name: Install CocoaPods dependencies
         working-directory: app/ios/App

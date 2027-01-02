@@ -561,7 +561,17 @@ def create_studio_server(
                     if job_id in jobs:
                         jobs[job_id]["logs"].append(safe_msg)
 
+            def cleanup_intermediates() -> None:
+                try:
+                    epub_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                shutil.rmtree(job_dir / "raw", ignore_errors=True)
+                shutil.rmtree(job_dir / "annotations", ignore_errors=True)
+
             def worker() -> None:
+                summary: dict[str, Any] | None = None
+                safe_err: str | None = None
                 try:
                     summary = runner_fn(
                         epub_path=epub_path,
@@ -574,27 +584,23 @@ def create_studio_server(
                         partial=partial,
                         log_fn=append_log,
                     )
-                    with lock:
-                        jobs[job_id]["status"] = "done"
-                        jobs[job_id]["summary"] = {
-                            "chapterCount": summary.get("chapterCount", 0),
-                            "annotationCount": summary.get("annotationCount", 0),
-                            "roadsignCount": summary.get("roadsignCount", 0),
-                        }
                 except Exception as exc:
                     safe_err = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
-                    with lock:
-                        jobs[job_id]["status"] = "error"
-                        jobs[job_id]["error"] = safe_err
-                        jobs[job_id]["logs"].append(f"错误：{safe_err}")
                 finally:
-                    # Clean up uploaded source EPUB and intermediate work folders once done/failed
-                    try:
-                        epub_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    shutil.rmtree(job_dir / "raw", ignore_errors=True)
-                    shutil.rmtree(job_dir / "annotations", ignore_errors=True)
+                    # Clean up uploaded source EPUB and intermediate work folders BEFORE publishing terminal status
+                    cleanup_intermediates()
+                    with lock:
+                        if safe_err is not None:
+                            jobs[job_id]["status"] = "error"
+                            jobs[job_id]["error"] = safe_err
+                            jobs[job_id]["logs"].append(f"错误：{safe_err}")
+                        elif summary is not None:
+                            jobs[job_id]["status"] = "done"
+                            jobs[job_id]["summary"] = {
+                                "chapterCount": summary.get("chapterCount", 0),
+                                "annotationCount": summary.get("annotationCount", 0),
+                                "roadsignCount": summary.get("roadsignCount", 0),
+                            }
 
             threading.Thread(target=worker, daemon=True).start()
             self._send_json(202, {"id": job_id, "status": "running"})
